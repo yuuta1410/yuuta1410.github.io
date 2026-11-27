@@ -5,20 +5,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
+  CircleUserRound,
+  ChevronDown,
   GripVertical,
   ImageIcon,
+  Link2,
+  List,
   Loader2,
   Plus,
   Save,
+  Star,
+  Search,
   Trash2,
   Upload,
   Video,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -37,6 +45,7 @@ import type {
   SocialLink,
 } from '@/lib/types';
 import { SocialGlyph } from '@/components/social-glyph';
+import { CutBrand } from '@/components/cut-brand';
 import {
   normalizeSocialPlatform,
   socialPlatformSuggestions,
@@ -45,10 +54,30 @@ import { parseVideoUrl, platformName } from '@/lib/video';
 import { adminFetch, normalizeContent } from '@/src/api';
 
 const adminSections = [
-  { key: 'projects', label: 'Projects', heading: 'Project library' },
-  { key: 'highlights', label: 'Highlights', heading: 'Homepage highlights' },
-  { key: 'profile', label: 'Profile', heading: 'Profile & contact' },
-  { key: 'socials', label: 'Social links', heading: 'Social dock' },
+  {
+    key: 'projects',
+    label: 'Projects',
+    icon: Video,
+    heading: 'Project library',
+  },
+  {
+    key: 'highlights',
+    label: 'Highlights',
+    icon: Star,
+    heading: 'Homepage highlights',
+  },
+  {
+    key: 'profile',
+    label: 'Profile',
+    icon: CircleUserRound,
+    heading: 'Profile & contact',
+  },
+  {
+    key: 'socials',
+    label: 'Social links',
+    icon: Link2,
+    heading: 'Social links',
+  },
 ] as const;
 
 type AdminSection = (typeof adminSections)[number]['key'];
@@ -59,13 +88,17 @@ const featuredSlots = [
   { key: 'right', label: 'Right card' },
 ] as const;
 
-const automaticHighlights: FeaturedProjectSelection = { lead: '', left: '', right: '' };
+const automaticHighlights: FeaturedProjectSelection = {
+  lead: '',
+  left: '',
+  right: '',
+};
 type ProjectDropTarget = {
   id: string;
   edge: 'before' | 'after';
 };
 
-const blankProject = (sortOrder = 0): Project => ({
+const blankProject = (projects: Project[] = []): Project => ({
   id: '',
   titleEn: '',
   titleVi: '',
@@ -77,11 +110,19 @@ const blankProject = (sortOrder = 0): Project => ({
   videoUrl: '',
   platform: 'youtube',
   thumbnailUrl: '',
-  sortOrder,
+  sortOrder: Math.max(0, ...projects.map((item) => item.sortOrder)) + 1,
   published: true,
   createdAt: '',
   updatedAt: '',
 });
+
+function searchKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replaceAll('đ', 'd');
+}
 
 function thumbnailUrlError(value: string): string {
   const raw = value.trim();
@@ -95,7 +136,8 @@ function thumbnailUrlError(value: string): string {
       : 'Invalid uploaded thumbnail.';
   }
   try {
-    if (new URL(raw).protocol === 'https:') return '';
+    const protocol = new URL(raw).protocol;
+    if (protocol === 'https:') return '';
   } catch {
     /* invalid URL */
   }
@@ -137,6 +179,8 @@ export function AdminClient({
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState('');
+  const [projectQuery, setProjectQuery] = useState('');
+  const [projectVisibility, setProjectVisibility] = useState('all');
   const [draggedProjectId, setDraggedProjectId] = useState('');
   const [projectDropTarget, setProjectDropTarget] =
     useState<ProjectDropTarget | null>(null);
@@ -147,19 +191,26 @@ export function AdminClient({
     url: '',
   });
   const thumbnailInputRef = useRef<HTMLInputElement>(null);
+  const projectSearchRef = useRef<HTMLInputElement>(null);
+  const projectListRef = useRef<HTMLDivElement>(null);
+  const videoUrlRef = useRef<HTMLInputElement>(null);
+  const projectEditorRef = useRef<HTMLDivElement>(null);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
 
   const load = async () => {
     setError('');
     try {
       const response = await adminFetch('/api/admin/content');
       if (!response.ok) throw new Error('Unable to load settings');
-      const data = normalizeContent((await response.json()) as PortfolioContent);
+      const data = normalizeContent(
+        (await response.json()) as PortfolioContent,
+      );
       setContent(data);
       setSettings(data.settings);
       setFeaturedProjects(data.featuredProjects ?? automaticHighlights);
       setSocials(data.socials);
       setProject((current) =>
-        current.id ? current : blankProject(data.projects.length + 1),
+        current.id ? current : blankProject(data.projects),
       );
     } catch (cause) {
       setError(
@@ -221,9 +272,9 @@ export function AdminClient({
   const currentThumbnailUrlError = thumbnailUrlError(project.thumbnailUrl);
   const automaticThumbnailPending = Boolean(
     parsedVideo &&
-      !parsedVideo.thumbnailUrl &&
-      !project.thumbnailUrl &&
-      resolvedThumbnail.videoUrl !== project.videoUrl,
+    !parsedVideo.thumbnailUrl &&
+    !project.thumbnailUrl &&
+    resolvedThumbnail.videoUrl !== project.videoUrl,
   );
 
   const updateProjectUrl = (videoUrl: string) => {
@@ -349,9 +400,13 @@ export function AdminClient({
   const saveProject = async () => {
     const updated = await send(
       { action: 'save-project', project },
-      project.id ? 'Project updated.' : 'Project published.',
+      project.id
+        ? 'Project updated.'
+        : project.published
+          ? 'Project published.'
+          : 'Draft saved.',
     );
-    if (updated) setProject(blankProject(updated.projects.length + 1));
+    if (updated) setProject(blankProject(updated.projects));
   };
 
   const removeProject = async (id: string) => {
@@ -365,7 +420,7 @@ export function AdminClient({
     );
     if (updated) {
       setDeleteTarget('');
-      setProject(blankProject(updated.projects.length + 1));
+      setProject(blankProject(updated.projects));
     }
   };
 
@@ -405,9 +460,7 @@ export function AdminClient({
     } catch (cause) {
       applyProjectOrder(previousProjects);
       setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to save project order',
+        cause instanceof Error ? cause.message : 'Unable to save project order',
       );
     } finally {
       setSaving(false);
@@ -479,9 +532,112 @@ export function AdminClient({
     );
   };
 
+  const query = searchKey(projectQuery.trim());
+  const canReorder = !query && projectVisibility === 'all';
+  const visibleProjects =
+    content?.projects.filter((item) => {
+      if (projectVisibility === 'live' && !item.published) return false;
+      if (projectVisibility === 'draft' && item.published) return false;
+      return searchKey(
+        [
+          item.titleEn,
+          item.titleVi,
+          item.category,
+          platformName(item.platform),
+          item.tagsEn,
+          item.tagsVi,
+        ].join(' '),
+      ).includes(query);
+    }) ?? [];
+  const activeProjectIndex =
+    content?.projects.findIndex((item) => item.id === project.id) ?? -1;
+  const moveProject = (id: string, direction: -1 | 1) => {
+    if (!content || !canReorder || saving) return;
+    const index = content.projects.findIndex((item) => item.id === id);
+    const target = content.projects[index + direction];
+    if (index >= 0 && target)
+      reorderProject(id, target.id, direction < 0 ? 'before' : 'after');
+  };
+
+  const selectProject = (item: Project, focusVideoUrl = false) => {
+    setProject(item);
+    setDeleteTarget('');
+    setMessage('');
+    setError('');
+    requestAnimationFrame(() => {
+      if (window.matchMedia('(max-width: 725px)').matches) {
+        projectEditorRef.current?.scrollIntoView({ block: 'start' });
+      }
+      if (focusVideoUrl) videoUrlRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  const projectInvalid =
+    !parsedVideo || !project.titleEn.trim() || !project.titleVi.trim();
+  const thumbnailBusy =
+    thumbnailUploading || thumbnailResolving || automaticThumbnailPending;
+  const saveDisabled =
+    saving ||
+    (section === 'projects' &&
+      (thumbnailBusy || Boolean(currentThumbnailUrlError) || projectInvalid));
+  const currentSection = adminSections.find((item) => item.key === section)!;
+  const saveLabel = {
+    projects: 'Save project',
+    highlights: 'Save highlights',
+    profile: 'Save profile',
+    socials: 'Save social links',
+  }[section];
+  const sectionDescription = {
+    projects: 'Add videos, edit their details and arrange your work.',
+    highlights: 'Choose the projects that appear at the top of your portfolio.',
+    profile: 'Edit your introduction and contact information.',
+    socials: 'Choose which social links appear on your portfolio.',
+  }[section];
+  const saveCurrentSection = () => {
+    if (saveDisabled) return;
+    switch (section) {
+      case 'projects':
+        return void saveProject();
+      case 'highlights':
+        return void send(
+          { action: 'save-featured-projects', featuredProjects },
+          'Homepage highlights updated.',
+        );
+      case 'profile':
+        return void send(
+          { action: 'save-settings', settings },
+          'Profile updated.',
+        );
+      case 'socials':
+        return void send(
+          { action: 'save-socials', socials },
+          'Social links updated.',
+        );
+    }
+  };
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.isComposing
+      )
+        return;
+      if (event.key.toLowerCase() === 's' && saveButtonRef.current) {
+        event.preventDefault();
+        saveButtonRef.current.click();
+      } else if (event.key.toLowerCase() === 'k' && projectSearchRef.current) {
+        event.preventDefault();
+        projectSearchRef.current.focus();
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
+
   if (!content || !settings) {
     return (
-      <main className="admin-loading">
+      <main className="admin-loading studio-shell">
         {!error && <Loader2 className="spin" />}
         <p>{error || 'Loading Yuuta settings…'}</p>
         {error && <Button onClick={() => void load()}>Retry</Button>}
@@ -492,24 +648,31 @@ export function AdminClient({
   const publishedProjects = content.projects.filter((item) => item.published);
 
   return (
-    <main className="admin-shell">
+    <main className="admin-shell studio-shell">
       <aside className="admin-sidebar">
-        <div>
-          <a className="mini-brand" href="/">
-            YUUTA<span>®</span>
+        <div className="studio-identity">
+          <a className="studio-brand" href="/" aria-label="Yuuta portfolio">
+            <CutBrand />
           </a>
-          <p>Portfolio settings</p>
+          <p>Portfolio studio</p>
         </div>
         <nav aria-label="Settings sections">
           {adminSections
-            .filter((item) => item.key !== 'highlights' || content.featuredProjects)
-            .map((item) => (
+            .filter(
+              (item) => item.key !== 'highlights' || content.featuredProjects,
+            )
+            .map(({ key, icon: Icon, label }) => (
               <Button
-                key={item.key}
-                variant={section === item.key ? 'default' : 'ghost'}
-                onClick={() => setSection(item.key)}
+                key={key}
+                variant={section === key ? 'default' : 'ghost'}
+                aria-pressed={section === key}
+                onClick={() => {
+                  setSection(key);
+                  setMessage('');
+                  setError('');
+                }}
               >
-                {item.label}
+                <Icon aria-hidden="true" /> {label}
               </Button>
             ))}
         </nav>
@@ -523,30 +686,83 @@ export function AdminClient({
       <section className="admin-workspace">
         <header className="admin-topbar">
           <div>
-            <p className="eyebrow">Private studio</p>
-            <h1>{adminSections.find((item) => item.key === section)?.heading}</h1>
+            <h1>{currentSection.heading}</h1>
+            <p className="studio-subtitle">{sectionDescription}</p>
           </div>
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<a href="/" aria-label="View website" />}
-          >
-            <ArrowLeft /> View website
-          </Button>
+          <div className="studio-top-actions">
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<a href="/" aria-label="View portfolio" />}
+            >
+              View portfolio
+            </Button>
+            <a className="studio-mobile-signout" href={signOutPath}>
+              Sign out
+            </a>
+          </div>
         </header>
 
-        {(message || error) && (
-          <output className={`admin-notice ${error ? 'error' : ''}`}>
-            {error || message}
-          </output>
-        )}
+        <div className="studio-savebar">
+          <div className="studio-save-meta">
+            <strong>
+              {section === 'projects'
+                ? project.titleEn.trim() || 'New project'
+                : currentSection.heading}
+            </strong>
+            <output
+              aria-live="polite"
+              className={error ? 'studio-save-error' : ''}
+            >
+              {error ||
+                message ||
+                (section === 'projects' &&
+                  (thumbnailBusy
+                    ? 'Preparing thumbnail…'
+                    : currentThumbnailUrlError
+                      ? 'Check the image URL below.'
+                      : projectInvalid
+                        ? 'Add a video link and both titles.'
+                        : project.published
+                          ? 'Public when saved'
+                          : 'Save as draft'))}
+            </output>
+          </div>
+          <div className="studio-save-actions">
+            {section === 'projects' && (
+              <Button
+                variant="outline"
+                size="icon"
+                className="studio-jump-list"
+                aria-label="Back to project list"
+                onClick={() =>
+                  projectListRef.current?.scrollIntoView({ block: 'start' })
+                }
+              >
+                <List />
+              </Button>
+            )}
+            <Button
+              ref={saveButtonRef}
+              onClick={saveCurrentSection}
+              disabled={saveDisabled}
+              aria-keyshortcuts="Control+S Meta+S"
+              title="Ctrl / ⌘ + S"
+            >
+              {saving ? <Loader2 className="spin" /> : <Save />} {saveLabel}
+            </Button>
+          </div>
+        </div>
 
         {section === 'highlights' && content.featuredProjects && (
           <div className="admin-panel profile-editor">
             <div className="panel-title">
               <div>
                 <h2>Featured projects</h2>
-                <p>Choose a published project for each card or leave it on Automatic.</p>
+                <p>
+                  Choose a published project for each card or leave it on
+                  Automatic.
+                </p>
               </div>
             </div>
             <div className="admin-form-grid">
@@ -568,7 +784,11 @@ export function AdminClient({
                       <NativeSelectOption
                         key={item.id}
                         value={item.id}
-                        disabled={featuredSlots.some((slot) => slot.key !== key && featuredProjects[slot.key] === item.id)}
+                        disabled={featuredSlots.some(
+                          (slot) =>
+                            slot.key !== key &&
+                            featuredProjects[slot.key] === item.id,
+                        )}
                       >
                         {index + 1}. {item.titleEn} · {item.category}
                       </NativeSelectOption>
@@ -577,48 +797,70 @@ export function AdminClient({
                 </Field>
               ))}
             </div>
-            <div className="editor-actions">
-              <Button
-                onClick={() =>
-                  void send(
-                    { action: 'save-featured-projects', featuredProjects },
-                    'Homepage highlights updated.',
-                  )
-                }
-                disabled={saving}
-              >
-                {saving ? <Loader2 className="spin" /> : <Save />}
-                Save highlights
-              </Button>
-            </div>
           </div>
         )}
 
         {section === 'projects' && (
           <div className="admin-project-layout">
-            <div className="admin-panel project-list-panel">
+            <div
+              className="admin-panel project-list-panel"
+              ref={projectListRef}
+            >
               <div className="panel-title">
                 <div>
                   <h2>Projects</h2>
-                  <p>{content.projects.length} saved · Drag to reorder</p>
+                  <p>
+                    {canReorder
+                      ? `${content.projects.length} saved · Drag to reorder`
+                      : `${visibleProjects.length} of ${content.projects.length} projects`}
+                  </p>
                 </div>
                 <Button
                   size="sm"
                   onClick={() =>
-                    setProject(blankProject(content.projects.length + 1))
+                    selectProject(blankProject(content.projects), true)
                   }
                 >
                   <Plus /> New
                 </Button>
               </div>
+              <div className="studio-project-filters">
+                <label htmlFor="studio-project-search">
+                  <Search aria-hidden />
+                  <Input
+                    id="studio-project-search"
+                    ref={projectSearchRef}
+                    type="search"
+                    placeholder="Find a project"
+                    aria-label="Find a project"
+                    aria-keyshortcuts="Control+K Meta+K"
+                    title="Ctrl / ⌘ + K"
+                    value={projectQuery}
+                    onChange={(event) => setProjectQuery(event.target.value)}
+                  />
+                </label>
+                <select
+                  aria-label="Filter by visibility"
+                  value={projectVisibility}
+                  onChange={(event) => setProjectVisibility(event.target.value)}
+                >
+                  <option value="all">All</option>
+                  <option value="live">Live</option>
+                  <option value="draft">Drafts</option>
+                </select>
+              </div>
               <div className="admin-project-list">
-                {content.projects.length === 0 && (
+                {visibleProjects.length === 0 && (
                   <div className="admin-empty">
                     <Video />
-                    <p>No projects yet. Add your first video link.</p>
+                    <p>
+                      {canReorder
+                        ? 'No projects yet. Add your first video link.'
+                        : 'No matches. Try another search or visibility filter.'}
+                    </p>
                   </div>
                 )}
-                {content.projects.map((item, index) => (
+                {visibleProjects.map((item) => (
                   <button
                     className={[
                       project.id === item.id ? 'selected' : '',
@@ -631,15 +873,18 @@ export function AdminClient({
                       .join(' ')}
                     key={item.id}
                     type="button"
-                    draggable={!saving}
-                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                    title="Drag to reorder · Alt + Arrow keys"
-                    onClick={() => {
-                      setProject(item);
-                      setDeleteTarget('');
-                    }}
+                    draggable={canReorder && !saving}
+                    aria-keyshortcuts={
+                      canReorder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined
+                    }
+                    title={
+                      canReorder
+                        ? 'Drag to reorder · Alt + Arrow keys'
+                        : undefined
+                    }
+                    onClick={() => selectProject(item)}
                     onDragStart={(event) => {
-                      if (saving) {
+                      if (saving || !canReorder) {
                         event.preventDefault();
                         return;
                       }
@@ -649,11 +894,16 @@ export function AdminClient({
                       setProjectDropTarget(null);
                     }}
                     onDragOver={(event) => {
-                      if (!draggedProjectId || draggedProjectId === item.id)
+                      if (
+                        !canReorder ||
+                        !draggedProjectId ||
+                        draggedProjectId === item.id
+                      )
                         return;
                       event.preventDefault();
                       event.dataTransfer.dropEffect = 'move';
-                      const bounds = event.currentTarget.getBoundingClientRect();
+                      const bounds =
+                        event.currentTarget.getBoundingClientRect();
                       setProjectDropTarget({
                         id: item.id,
                         edge:
@@ -664,10 +914,12 @@ export function AdminClient({
                     }}
                     onDrop={(event) => {
                       event.preventDefault();
+                      if (!canReorder) return;
                       const sourceId =
                         event.dataTransfer.getData('text/plain') ||
                         draggedProjectId;
-                      const bounds = event.currentTarget.getBoundingClientRect();
+                      const bounds =
+                        event.currentTarget.getBoundingClientRect();
                       reorderProject(
                         sourceId,
                         item.id,
@@ -687,19 +939,13 @@ export function AdminClient({
                     onKeyDown={(event) => {
                       if (
                         !event.altKey ||
+                        !canReorder ||
                         saving ||
                         !['ArrowUp', 'ArrowDown'].includes(event.key)
                       )
                         return;
-                      const direction = event.key === 'ArrowUp' ? -1 : 1;
-                      const target = content.projects[index + direction];
-                      if (!target) return;
                       event.preventDefault();
-                      reorderProject(
-                        item.id,
-                        target.id,
-                        direction < 0 ? 'before' : 'after',
-                      );
+                      moveProject(item.id, event.key === 'ArrowUp' ? -1 : 1);
                     }}
                   >
                     <span
@@ -719,23 +965,68 @@ export function AdminClient({
                     <i className={item.published ? 'live' : ''}>
                       {item.published ? 'Live' : 'Draft'}
                     </i>
-                    <GripVertical className="project-drag-grip" aria-hidden />
+                    {canReorder && (
+                      <GripVertical className="project-drag-grip" aria-hidden />
+                    )}
                   </button>
                 ))}
               </div>
+              {!canReorder && (
+                <button
+                  type="button"
+                  className="studio-clear-filters"
+                  onClick={() => {
+                    setProjectQuery('');
+                    setProjectVisibility('all');
+                  }}
+                >
+                  Clear filters to reorder
+                </button>
+              )}
             </div>
 
-            <div className="admin-panel project-editor">
+            <div className="admin-panel project-editor" ref={projectEditorRef}>
               <div className="panel-title">
                 <div>
                   <h2>{project.id ? 'Edit project' : 'Add project'}</h2>
-                  <p>Paste a public video link and publish.</p>
+                  <p>
+                    {project.id
+                      ? project.titleEn
+                      : 'Start with a public video link.'}
+                  </p>
                 </div>
-                {parsedVideo && (
-                  <span className="platform-pill">
-                    {platformName(parsedVideo.platform)}
-                  </span>
-                )}
+                <div className="studio-editor-tools">
+                  {parsedVideo && (
+                    <span className="platform-pill">
+                      {platformName(parsedVideo.platform)}
+                    </span>
+                  )}
+                  {project.id && canReorder && (
+                    <div className="studio-order-tools">
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        aria-label="Move project up"
+                        disabled={saving || activeProjectIndex <= 0}
+                        onClick={() => moveProject(project.id, -1)}
+                      >
+                        <ArrowUp />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        aria-label="Move project down"
+                        disabled={
+                          saving ||
+                          activeProjectIndex === content.projects.length - 1
+                        }
+                        onClick={() => moveProject(project.id, 1)}
+                      >
+                        <ArrowDown />
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="admin-form-grid">
                 <Field
@@ -743,6 +1034,8 @@ export function AdminClient({
                   hint="YouTube, Vimeo, TikTok direct video or Instagram Reel/post."
                 >
                   <Input
+                    ref={videoUrlRef}
+                    inputMode="url"
                     value={project.videoUrl}
                     onChange={(event) => updateProjectUrl(event.target.value)}
                     placeholder="https://youtube.com/watch?v=…"
@@ -759,12 +1052,14 @@ export function AdminClient({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {([
-                        'Motion Graphics',
-                        'AMV / MMV',
-                        'Music Video',
-                        'Other',
-                      ] as Category[]).map((item) => (
+                      {(
+                        [
+                          'Motion Graphics',
+                          'AMV / MMV',
+                          'Music Video',
+                          'Other',
+                        ] as Category[]
+                      ).map((item) => (
                         <SelectItem value={item} key={item}>
                           {item}
                         </SelectItem>
@@ -788,136 +1083,6 @@ export function AdminClient({
                     }
                   />
                 </Field>
-                <Field label="Description — English">
-                  <Textarea
-                    value={project.descriptionEn}
-                    onChange={(event) =>
-                      setProject({
-                        ...project,
-                        descriptionEn: event.target.value,
-                      })
-                    }
-                  />
-                </Field>
-                <Field label="Mô tả — Tiếng Việt">
-                  <Textarea
-                    value={project.descriptionVi}
-                    onChange={(event) =>
-                      setProject({
-                        ...project,
-                        descriptionVi: event.target.value,
-                      })
-                    }
-                  />
-                </Field>
-                <Field label="Tags — English" hint="Separate with commas.">
-                  <Input
-                    value={project.tagsEn}
-                    onChange={(event) =>
-                      setProject({ ...project, tagsEn: event.target.value })
-                    }
-                    placeholder="SaaS Motion, Typography"
-                  />
-                </Field>
-                <Field label="Thẻ — Tiếng Việt">
-                  <Input
-                    value={project.tagsVi}
-                    onChange={(event) =>
-                      setProject({ ...project, tagsVi: event.target.value })
-                    }
-                  />
-                </Field>
-                <div className="admin-field admin-thumbnail-field">
-                  <span>Thumbnail</span>
-                  <div className="thumbnail-manager">
-                    <div
-                      className="thumbnail-preview"
-                      style={
-                        project.thumbnailUrl
-                          ? {
-                              backgroundImage: `url(${project.thumbnailUrl})`,
-                            }
-                          : undefined
-                      }
-                    >
-                      {!project.thumbnailUrl && thumbnailResolving && (
-                        <span>
-                          <Loader2 className="spin" /> Finding original
-                          thumbnail…
-                        </span>
-                      )}
-                      {!project.thumbnailUrl && !thumbnailResolving && (
-                        <span>
-                          <ImageIcon /> No thumbnail selected
-                        </span>
-                      )}
-                    </div>
-                    <div className="thumbnail-actions">
-                      <Input
-                        ref={thumbnailInputRef}
-                        className="thumbnail-file-input"
-                        type="file"
-                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                        aria-label="Upload thumbnail image"
-                        onChange={(event) =>
-                          void uploadThumbnail(event.target.files?.[0])
-                        }
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={thumbnailUploading}
-                        onClick={() => thumbnailInputRef.current?.click()}
-                      >
-                        {thumbnailUploading ? (
-                          <Loader2 className="spin" />
-                        ) : (
-                          <Upload />
-                        )}
-                        {project.thumbnailUrl ? 'Replace image' : 'Upload image'}
-                      </Button>
-                      {hasCustomThumbnail && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          disabled={thumbnailUploading}
-                          onClick={() =>
-                            setProject({
-                              ...project,
-                              thumbnailUrl: automaticThumbnail,
-                            })
-                          }
-                        >
-                          <Trash2 /> Remove image
-                        </Button>
-                      )}
-                      <small>JPG, JPEG, PNG or WebP · maximum 10 MB.</small>
-                    </div>
-                  </div>
-                  <label className="thumbnail-url-option">
-                    <span>Image URL (optional)</span>
-                    <Input
-                      value={project.thumbnailUrl}
-                      aria-invalid={Boolean(currentThumbnailUrlError)}
-                      onChange={(event) =>
-                        setProject({
-                          ...project,
-                          thumbnailUrl: event.target.value,
-                        })
-                      }
-                      placeholder="https://…/cover.jpg"
-                    />
-                    <small>
-                      Optional fallback. Original provider covers are detected
-                      automatically when available.
-                    </small>
-                    {currentThumbnailUrlError && (
-                      <small className="admin-field-error">
-                        {currentThumbnailUrlError}
-                      </small>
-                    )}
-                  </label>
-                </div>
               </div>
               <div className="publish-row">
                 <span>
@@ -932,33 +1097,187 @@ export function AdminClient({
                   }
                 />
               </div>
-              <div className="editor-actions">
-                {project.id && (
+              <details className="studio-project-detail">
+                <summary>
+                  Descriptions &amp; tags <ChevronDown aria-hidden />
+                </summary>
+                <div className="admin-form-grid">
+                  <Field label="Description — English">
+                    <Textarea
+                      value={project.descriptionEn}
+                      onChange={(event) =>
+                        setProject({
+                          ...project,
+                          descriptionEn: event.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="Mô tả — Tiếng Việt">
+                    <Textarea
+                      value={project.descriptionVi}
+                      onChange={(event) =>
+                        setProject({
+                          ...project,
+                          descriptionVi: event.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="Tags — English" hint="Separate with commas.">
+                    <Input
+                      value={project.tagsEn}
+                      onChange={(event) =>
+                        setProject({ ...project, tagsEn: event.target.value })
+                      }
+                      placeholder="SaaS Motion, Typography"
+                    />
+                  </Field>
+                  <Field label="Thẻ — Tiếng Việt">
+                    <Input
+                      value={project.tagsVi}
+                      onChange={(event) =>
+                        setProject({ ...project, tagsVi: event.target.value })
+                      }
+                    />
+                  </Field>
+                </div>
+              </details>
+              <details className="studio-project-detail">
+                <summary>
+                  <span className="studio-thumbnail-summary">
+                    {project.thumbnailUrl && (
+                      <span
+                        className="studio-summary-cover"
+                        aria-hidden
+                        style={{
+                          backgroundImage: `url(${project.thumbnailUrl})`,
+                        }}
+                      />
+                    )}
+                    <span>
+                      Thumbnail
+                      <small>
+                        {thumbnailBusy
+                          ? 'Preparing…'
+                          : project.thumbnailUrl
+                            ? hasCustomThumbnail
+                              ? 'Image set'
+                              : 'Provider image'
+                            : 'Optional'}
+                      </small>
+                    </span>
+                  </span>
+                  <ChevronDown aria-hidden />
+                </summary>
+                <div className="admin-form-grid">
+                  <div className="admin-field admin-thumbnail-field">
+                    <span>Thumbnail</span>
+                    <div className="thumbnail-manager">
+                      <div
+                        className="thumbnail-preview"
+                        style={
+                          project.thumbnailUrl
+                            ? {
+                                backgroundImage: `url(${project.thumbnailUrl})`,
+                              }
+                            : undefined
+                        }
+                      >
+                        {!project.thumbnailUrl && thumbnailResolving && (
+                          <span>
+                            <Loader2 className="spin" /> Finding original
+                            thumbnail…
+                          </span>
+                        )}
+                        {!project.thumbnailUrl && !thumbnailResolving && (
+                          <span>
+                            <ImageIcon /> No thumbnail selected
+                          </span>
+                        )}
+                      </div>
+                      <div className="thumbnail-actions">
+                        <Input
+                          ref={thumbnailInputRef}
+                          className="thumbnail-file-input"
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                          aria-label="Upload thumbnail image"
+                          onChange={(event) =>
+                            void uploadThumbnail(event.target.files?.[0])
+                          }
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={thumbnailUploading}
+                          onClick={() => thumbnailInputRef.current?.click()}
+                        >
+                          {thumbnailUploading ? (
+                            <Loader2 className="spin" />
+                          ) : (
+                            <Upload />
+                          )}
+                          {project.thumbnailUrl
+                            ? 'Replace image'
+                            : 'Upload image'}
+                        </Button>
+                        {hasCustomThumbnail && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            disabled={thumbnailUploading}
+                            onClick={() =>
+                              setProject({
+                                ...project,
+                                thumbnailUrl: automaticThumbnail,
+                              })
+                            }
+                          >
+                            <Trash2 /> Remove image
+                          </Button>
+                        )}
+                        <small>JPG, JPEG, PNG or WebP · maximum 10 MB.</small>
+                      </div>
+                    </div>
+                    <label className="thumbnail-url-option">
+                      <span>Image URL (optional)</span>
+                      <Input
+                        value={project.thumbnailUrl}
+                        aria-invalid={Boolean(currentThumbnailUrlError)}
+                        onChange={(event) =>
+                          setProject({
+                            ...project,
+                            thumbnailUrl: event.target.value,
+                          })
+                        }
+                        placeholder="https://…/cover.jpg"
+                      />
+                      <small>
+                        Optional fallback. Original provider covers are detected
+                        automatically when available.
+                      </small>
+                      {currentThumbnailUrlError && (
+                        <small className="admin-field-error">
+                          {currentThumbnailUrlError}
+                        </small>
+                      )}
+                    </label>
+                  </div>
+                </div>
+              </details>
+              {project.id && (
+                <div className="editor-actions">
                   <Button
                     variant="destructive"
+                    disabled={saving}
                     onClick={() => void removeProject(project.id)}
                   >
                     <Trash2 />{' '}
                     {deleteTarget === project.id ? 'Confirm delete' : 'Delete'}
                   </Button>
-                )}
-                <Button
-                  disabled={
-                    saving ||
-                    thumbnailUploading ||
-                    thumbnailResolving ||
-                    automaticThumbnailPending ||
-                    Boolean(currentThumbnailUrlError) ||
-                    !parsedVideo ||
-                    !project.titleEn ||
-                    !project.titleVi
-                  }
-                  onClick={() => void saveProject()}
-                >
-                  {saving ? <Loader2 className="spin" /> : <Save />} Save
-                  project
-                </Button>
-              </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1069,19 +1388,6 @@ export function AdminClient({
                 />
               </Field>
             </div>
-            <div className="editor-actions">
-              <Button
-                disabled={saving}
-                onClick={() =>
-                  void send(
-                    { action: 'save-settings', settings },
-                    'Profile updated.',
-                  )
-                }
-              >
-                <Save /> Save profile
-              </Button>
-            </div>
           </div>
         )}
 
@@ -1091,8 +1397,7 @@ export function AdminClient({
               <div>
                 <h2>Social links</h2>
                 <p>
-                  Only enabled links with a valid URL appear above the project
-                  category tabs.
+                  Only enabled links with a valid URL appear on your portfolio.
                 </p>
               </div>
               <Button size="sm" onClick={addSocial}>
@@ -1176,19 +1481,6 @@ export function AdminClient({
                   </Button>
                 </div>
               ))}
-            </div>
-            <div className="editor-actions">
-              <Button
-                disabled={saving}
-                onClick={() =>
-                  void send(
-                    { action: 'save-socials', socials },
-                    'Social dock updated.',
-                  )
-                }
-              >
-                <Save /> Save social links
-              </Button>
             </div>
           </div>
         )}

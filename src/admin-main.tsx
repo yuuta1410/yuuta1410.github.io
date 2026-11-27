@@ -6,6 +6,8 @@ import { AdminClient } from '@/components/admin-client';
 import { apiUrl, getAdminToken, setAdminToken } from '@/src/api';
 import '@/app/globals.css';
 import '@/app/portfolio.css';
+import '@/app/pop-cut.css';
+import '@/app/studio.css';
 
 type AuthState = 'checking' | 'signed-out' | 'signed-in' | 'denied';
 
@@ -71,7 +73,7 @@ function AdminApp() {
   }
 
   return (
-    <main className="admin-denied">
+    <main className="admin-denied studio-shell">
       <p className="eyebrow">Private settings</p>
       <h1>{state === 'checking' ? 'Owner verification' : 'Yuuta Admin'}</h1>
       <p>
