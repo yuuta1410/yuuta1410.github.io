@@ -10,6 +10,7 @@ OWNER_GITHUB_ID = "323072131"
 [[d1_databases]]
 binding = "DB"
 database_name = "yuuta-portfolio"
+migrations_dir = "worker/migrations"
 database_id = "ca6d1d65-f0bc-422f-9e22-c67462650253"
 
 [[kv_namespaces]]

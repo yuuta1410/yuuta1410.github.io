@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/select';
 import type {
   Category,
+  FeaturedProjectSelection,
   PortfolioContent,
   Project,
   SiteSettings,
@@ -42,7 +44,22 @@ import {
 import { parseVideoUrl, platformName } from '@/lib/video';
 import { adminFetch, normalizeContent } from '@/src/api';
 
-type AdminSection = 'projects' | 'profile' | 'socials';
+const adminSections = [
+  { key: 'projects', label: 'Projects', heading: 'Project library' },
+  { key: 'highlights', label: 'Highlights', heading: 'Homepage highlights' },
+  { key: 'profile', label: 'Profile', heading: 'Profile & contact' },
+  { key: 'socials', label: 'Social links', heading: 'Social dock' },
+] as const;
+
+type AdminSection = (typeof adminSections)[number]['key'];
+
+const featuredSlots = [
+  { key: 'lead', label: 'Main card' },
+  { key: 'left', label: 'Left card' },
+  { key: 'right', label: 'Right card' },
+] as const;
+
+const automaticHighlights: FeaturedProjectSelection = { lead: '', left: '', right: '' };
 type ProjectDropTarget = {
   id: string;
   edge: 'before' | 'after';
@@ -114,6 +131,7 @@ export function AdminClient({
   const [content, setContent] = useState<PortfolioContent | null>(null);
   const [project, setProject] = useState<Project>(blankProject());
   const [settings, setSettings] = useState<SiteSettings | null>(null);
+  const [featuredProjects, setFeaturedProjects] = useState(automaticHighlights);
   const [socials, setSocials] = useState<SocialLink[]>([]);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -138,6 +156,7 @@ export function AdminClient({
       const data = normalizeContent((await response.json()) as PortfolioContent);
       setContent(data);
       setSettings(data.settings);
+      setFeaturedProjects(data.featuredProjects ?? automaticHighlights);
       setSocials(data.socials);
       setProject((current) =>
         current.id ? current : blankProject(data.projects.length + 1),
@@ -173,6 +192,7 @@ export function AdminClient({
       const normalized = normalizeContent(data.content);
       setContent(normalized);
       setSettings(normalized.settings);
+      setFeaturedProjects(normalized.featuredProjects ?? automaticHighlights);
       setSocials(normalized.socials);
       setMessage(success);
       return normalized;
@@ -469,6 +489,8 @@ export function AdminClient({
     );
   }
 
+  const publishedProjects = content.projects.filter((item) => item.published);
+
   return (
     <main className="admin-shell">
       <aside className="admin-sidebar">
@@ -479,19 +501,17 @@ export function AdminClient({
           <p>Portfolio settings</p>
         </div>
         <nav aria-label="Settings sections">
-          {(['projects', 'profile', 'socials'] as const).map((item) => (
-            <Button
-              key={item}
-              variant={section === item ? 'default' : 'ghost'}
-              onClick={() => setSection(item)}
-            >
-              {item === 'projects'
-                ? 'Projects'
-                : item === 'profile'
-                  ? 'Profile'
-                  : 'Social links'}
-            </Button>
-          ))}
+          {adminSections
+            .filter((item) => item.key !== 'highlights' || content.featuredProjects)
+            .map((item) => (
+              <Button
+                key={item.key}
+                variant={section === item.key ? 'default' : 'ghost'}
+                onClick={() => setSection(item.key)}
+              >
+                {item.label}
+              </Button>
+            ))}
         </nav>
         <div className="admin-account">
           <small>Signed in as</small>
@@ -504,13 +524,7 @@ export function AdminClient({
         <header className="admin-topbar">
           <div>
             <p className="eyebrow">Private studio</p>
-            <h1>
-              {section === 'projects'
-                ? 'Project library'
-                : section === 'profile'
-                  ? 'Profile & contact'
-                  : 'Social dock'}
-            </h1>
+            <h1>{adminSections.find((item) => item.key === section)?.heading}</h1>
           </div>
           <Button
             variant="outline"
@@ -525,6 +539,59 @@ export function AdminClient({
           <output className={`admin-notice ${error ? 'error' : ''}`}>
             {error || message}
           </output>
+        )}
+
+        {section === 'highlights' && content.featuredProjects && (
+          <div className="admin-panel profile-editor">
+            <div className="panel-title">
+              <div>
+                <h2>Featured projects</h2>
+                <p>Choose a published project for each card or leave it on Automatic.</p>
+              </div>
+            </div>
+            <div className="admin-form-grid">
+              {featuredSlots.map(({ key, label }) => (
+                <Field key={key} label={label}>
+                  <NativeSelect
+                    className="w-full [&_select]:h-[42px]"
+                    value={featuredProjects[key]}
+                    disabled={saving}
+                    onChange={(event) =>
+                      setFeaturedProjects({
+                        ...featuredProjects,
+                        [key]: event.target.value,
+                      })
+                    }
+                  >
+                    <NativeSelectOption value="">Automatic</NativeSelectOption>
+                    {publishedProjects.map((item, index) => (
+                      <NativeSelectOption
+                        key={item.id}
+                        value={item.id}
+                        disabled={featuredSlots.some((slot) => slot.key !== key && featuredProjects[slot.key] === item.id)}
+                      >
+                        {index + 1}. {item.titleEn} · {item.category}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              ))}
+            </div>
+            <div className="editor-actions">
+              <Button
+                onClick={() =>
+                  void send(
+                    { action: 'save-featured-projects', featuredProjects },
+                    'Homepage highlights updated.',
+                  )
+                }
+                disabled={saving}
+              >
+                {saving ? <Loader2 className="spin" /> : <Save />}
+                Save highlights
+              </Button>
+            </div>
+          </div>
         )}
 
         {section === 'projects' && (

@@ -1,5 +1,6 @@
 import type {
   Category,
+  FeaturedProjectSelection,
   PortfolioContent,
   Project,
   SiteSettings,
@@ -163,7 +164,7 @@ function mapSocial(row: Row): SocialLink {
 }
 
 async function getContent(env: Env, includePrivate = false): Promise<PortfolioContent> {
-  const [settings, projects, socials] = await Promise.all([
+  const [settings, projects, socials, featured] = await Promise.all([
     env.DB.prepare('SELECT * FROM site_settings WHERE id = 1').first<Row>(),
     env.DB.prepare(
       `SELECT * FROM projects ${includePrivate ? '' : 'WHERE published = 1'} ORDER BY sort_order ASC, created_at DESC`,
@@ -171,12 +172,22 @@ async function getContent(env: Env, includePrivate = false): Promise<PortfolioCo
     env.DB.prepare(
       `SELECT * FROM social_links ${includePrivate ? '' : "WHERE enabled = 1 AND url != ''"} ORDER BY sort_order ASC`,
     ).all<Row>(),
+    env.DB.prepare('SELECT lead_id, left_id, right_id FROM featured_projects WHERE id = 1')
+      .first<{ lead_id: string | null; left_id: string | null; right_id: string | null }>(),
   ]);
   if (!settings) throw new Error('Portfolio settings are unavailable');
+  const mappedProjects = projects.results.map(mapProject);
+  const publishedIds = new Set(mappedProjects.filter((project) => project.published).map((project) => project.id));
+  const publishedId = (id: string | null | undefined) => id && publishedIds.has(id) ? id : '';
   return {
     settings: mapSettings(settings),
-    projects: projects.results.map(mapProject),
+    projects: mappedProjects,
     socials: socials.results.map(mapSocial),
+    featuredProjects: {
+      lead: publishedId(featured?.lead_id),
+      left: publishedId(featured?.left_id),
+      right: publishedId(featured?.right_id),
+    },
   };
 }
 
@@ -264,6 +275,28 @@ async function saveSettings(env: Env, settings: SiteSettings): Promise<void> {
     settings.headlineEn, settings.headlineVi, settings.bioEn, settings.bioVi,
     settings.email, settings.discord, settings.phone, new Date().toISOString(),
   ).run();
+}
+
+async function saveFeaturedProjects(env: Env, value: unknown): Promise<void> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid featured project selection');
+  const input = value as Record<keyof FeaturedProjectSelection, unknown>;
+  if (![input.lead, input.left, input.right].every((id) => typeof id === 'string'))
+    throw new Error('Choose a project or Automatic for each card');
+  const [lead, left, right] = [text(input.lead, 100), text(input.left, 100), text(input.right, 100)];
+  const ids = [lead, left, right].filter(Boolean);
+  if (new Set(ids).size !== ids.length)
+    throw new Error('Choose a different project for each featured card');
+
+  const published = await env.DB.prepare('SELECT id FROM projects WHERE published = 1 AND id IN (?, ?, ?)')
+    .bind(lead, left, right).all<{ id: string }>();
+  if (published.results.length !== ids.length)
+    throw new Error('Only published projects can be featured');
+
+  await env.DB.prepare(
+    `INSERT INTO featured_projects (id, lead_id, left_id, right_id) VALUES (1, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET lead_id=excluded.lead_id, left_id=excluded.left_id, right_id=excluded.right_id`,
+  ).bind(lead || null, left || null, right || null).run();
 }
 
 async function upsertProject(env: Env, project: Project): Promise<void> {
@@ -631,6 +664,7 @@ async function adminContent(request: Request, env: Env): Promise<Response> {
     const body = await request.json() as JsonRecord;
     const action = text(body.action, 50);
     if (action === 'save-settings') await saveSettings(env, settingsFrom(body.settings));
+    else if (action === 'save-featured-projects') await saveFeaturedProjects(env, body.featuredProjects);
     else if (action === 'save-project') await upsertProject(env, projectFrom(body.project));
     else if (action === 'reorder-projects') await reorderProjects(env, body.ids);
     else if (action === 'delete-project') {

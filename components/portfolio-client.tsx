@@ -26,6 +26,7 @@ import type {
 } from '@/lib/types';
 import { SocialGlyph } from '@/components/social-glyph';
 import { CutBrand, cutMark } from '@/components/cut-brand';
+import { pickFeaturedProjects } from '@/lib/featured-projects';
 import { parseVideoUrl, platformName } from '@/lib/video';
 
 type CategoryFilter = 'All' | Category;
@@ -529,15 +530,11 @@ export function PortfolioClient({
   const role = language === 'en' ? settings.roleEn : settings.roleVi;
   const headline =
     language === 'en' ? settings.headlineEn : settings.headlineVi;
-  const mangaCuts = projects.filter((project) => project.category === 'AMV / MMV');
-  const leadCut = mangaCuts[0] ?? projects[0];
-  const motionCut = projects.find((project) => project.titleEn === 'HPBD') ??
-    projects.find((project) => project.category === 'Motion Graphics' && project !== leadCut);
-  const finalCut = mangaCuts[1] ?? projects.find((project) => project !== leadCut && project !== motionCut);
+  const featured = pickFeaturedProjects(projects, initialContent.featuredProjects);
   const cuts = [
-    { project: leadCut, style: 'lead' },
-    { project: motionCut, style: 'motion' },
-    { project: finalCut, style: 'final' },
+    { project: featured.lead, style: 'lead' },
+    { project: featured.left, style: 'motion' },
+    { project: featured.right, style: 'final' },
   ];
 
   useEffect(() => {

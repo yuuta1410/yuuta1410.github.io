@@ -47,8 +47,15 @@ export type SocialLink = {
   sortOrder: number;
 };
 
+export type FeaturedProjectSelection = {
+  lead: string;
+  left: string;
+  right: string;
+};
+
 export type PortfolioContent = {
   settings: SiteSettings;
   projects: Project[];
   socials: SocialLink[];
+  featuredProjects?: FeaturedProjectSelection;
 };
