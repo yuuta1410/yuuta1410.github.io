@@ -25,6 +25,7 @@ import type {
   SocialLink,
 } from '@/lib/types';
 import { SocialGlyph } from '@/components/social-glyph';
+import { CutBrand, cutMark } from '@/components/cut-brand';
 import { parseVideoUrl, platformName } from '@/lib/video';
 
 type CategoryFilter = 'All' | Category;
@@ -40,9 +41,7 @@ const categories: CategoryFilter[] = [
 const ui = {
   en: {
     work: 'Works',
-    worksTitle: 'WORKS',
     contact: 'Contact',
-    contactTitle: 'CONTACT',
     navLabel: 'Main navigation',
     homeLabel: 'Yuuta home',
     languageLabel: 'Language',
@@ -54,10 +53,12 @@ const ui = {
     copyContact: 'Copy',
     share: 'Share',
     shared: 'Website link copied!',
-    hello: 'Hi! I’m Yuuta',
     showMore: 'Show More',
     showLess: 'Show less',
     play: 'Play video',
+    browse: 'See the projects',
+    cutList: 'Highlights',
+    studio: 'Motion graphics & music edits',
     empty: 'New work is being prepared!',
     emptyNote:
       'Yuuta is adding projects to this category. Please come back soon ✦',
@@ -66,6 +67,8 @@ const ui = {
     copied: 'Copied to clipboard!',
     copyFailed: 'Could not copy. Please copy it manually.',
     watchOn: 'Watch on',
+    embedAudioHint: 'Press Play inside the Reel to start. Use the speaker button if Instagram starts muted.',
+    reloadPlayer: 'Reload player',
     unavailable: 'This video cannot be embedded.',
     botName: 'YUUTA BOT',
     online: 'Online',
@@ -91,9 +94,7 @@ const ui = {
   },
   vi: {
     work: 'Tác phẩm',
-    worksTitle: 'TÁC PHẨM',
     contact: 'Liên hệ',
-    contactTitle: 'LIÊN HỆ',
     navLabel: 'Điều hướng chính',
     homeLabel: 'Trang chủ Yuuta',
     languageLabel: 'Ngôn ngữ',
@@ -105,10 +106,12 @@ const ui = {
     copyContact: 'Sao chép',
     share: 'Chia sẻ',
     shared: 'Đã sao chép liên kết website!',
-    hello: 'Xin chào! Mình là Yuuta',
     showMore: 'Xem thêm',
     showLess: 'Thu gọn',
     play: 'Phát video',
+    browse: 'Xem tác phẩm',
+    cutList: 'Tác phẩm nổi bật',
+    studio: 'Motion graphics và edit theo nhạc',
     empty: 'Dự án mới đang được chuẩn bị!',
     emptyNote:
       'Yuuta đang cập nhật tác phẩm cho danh mục này. Hãy quay lại sớm nhé ✦',
@@ -117,6 +120,8 @@ const ui = {
     copied: 'Đã sao chép!',
     copyFailed: 'Không thể sao chép. Vui lòng sao chép thủ công.',
     watchOn: 'Xem trên',
+    embedAudioHint: 'Bấm nút Phát trong Reel để bắt đầu. Nếu Instagram tắt tiếng, hãy bấm biểu tượng loa.',
+    reloadPlayer: 'Tải lại trình phát',
     unavailable: 'Video này không thể nhúng trực tiếp.',
     botName: 'YUUTA BOT',
     online: 'Trực tuyến',
@@ -141,21 +146,6 @@ const ui = {
     ],
   },
 };
-
-const backgroundDecorations = [
-  ['✦', '7%', '15%', '16px', '0s', '6s'],
-  ['✧', '20%', '42%', '22px', '1.2s', '8s'],
-  ['◆', '34%', '12%', '13px', '2.8s', '7s'],
-  ['✦', '47%', '68%', '18px', '.6s', '9s'],
-  ['✧', '61%', '27%', '25px', '3.5s', '8s'],
-  ['✦', '74%', '54%', '15px', '2s', '6s'],
-  ['◆', '88%', '18%', '12px', '4s', '9s'],
-  ['✧', '94%', '73%', '21px', '1.8s', '7s'],
-  ['✦', '12%', '82%', '18px', '3s', '8s'],
-  ['◆', '28%', '91%', '11px', '.3s', '6s'],
-  ['✧', '55%', '88%', '17px', '4.6s', '9s'],
-  ['✦', '82%', '92%', '24px', '2.4s', '7s'],
-] as const;
 
 function SocialDock({
   socials,
@@ -194,16 +184,6 @@ function SocialDock({
   );
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="cute-section-title">
-      <span>✦</span>
-      <h2>{children}</h2>
-      <span>✦</span>
-    </div>
-  );
-}
-
 function ProjectCard({
   project,
   language,
@@ -233,16 +213,13 @@ function ProjectCard({
       >
         {!project.thumbnailUrl && (
           <Image
-            src="/yuuta-logo-sapphire-v5.webp"
+            src={cutMark}
             alt=""
             width={1399}
             height={1124}
             unoptimized
           />
         )}
-        <span className="platform-corner">
-          {platformName(project.platform)}
-        </span>
         <span className="play-bubble">
           <i>
             <Play fill="currentColor" />
@@ -250,11 +227,13 @@ function ProjectCard({
         </span>
       </button>
       <div className="portfolio-card-body">
-        <p>{title}</p>
+        <div className="card-caption">
+          <p className="card-category">{project.category}</p>
+          <h3>{title}</h3>
+        </div>
         <div className="portfolio-card-actions">
-          <button onClick={onOpen}>{ui[language].play}</button>
-          <a href={project.videoUrl} target="_blank" rel="noreferrer">
-            {platformName(project.platform)} ↗
+          <a href={project.videoUrl} target="_blank" rel="noreferrer" aria-label={`${ui[language].watchOn} ${platformName(project.platform)}: ${title}`}>
+            {platformName(project.platform)} <ExternalLink aria-hidden />
           </a>
         </div>
       </div>
@@ -275,6 +254,8 @@ function VideoDialog({
 }) {
   const parsed = project ? parseVideoUrl(project.videoUrl) : null;
   const playerRef = useRef<HTMLIFrameElement>(null);
+  const [playerAttempt, setPlayerAttempt] = useState(0);
+  const canReloadPlayer = parsed?.platform === 'vimeo' || parsed?.platform === 'instagram';
   const title = project
     ? language === 'en'
       ? project.titleEn
@@ -285,39 +266,43 @@ function VideoDialog({
       ? project.descriptionEn
       : project.descriptionVi
     : '';
+  const watchLink = project && (
+    <a href={project.videoUrl} target="_blank" rel="noreferrer">
+      {ui[language].watchOn} {platformName(project.platform)} <ExternalLink />
+    </a>
+  );
 
   useEffect(() => {
     if (!open || parsed?.platform !== 'tiktok') return;
-
-    const requestPlaybackWithSound = () => {
-      const player = playerRef.current?.contentWindow;
-      if (!player) return;
-      const targetOrigin = 'https://www.tiktok.com';
-      player.postMessage(
-        { type: 'unMute', value: undefined, 'x-tiktok-player': true },
-        targetOrigin,
-      );
-      player.postMessage(
-        { type: 'play', value: undefined, 'x-tiktok-player': true },
-        targetOrigin,
-      );
-    };
+    let requestedSoundOnPlayback = false;
 
     const handlePlayerMessage = (event: MessageEvent) => {
+      const player = playerRef.current?.contentWindow;
       if (
+        !player ||
         event.origin !== 'https://www.tiktok.com' ||
-        event.source !== playerRef.current?.contentWindow
+        event.source !== player
       )
         return;
       const message = event.data as {
         type?: string;
+        value?: unknown;
         'x-tiktok-player'?: boolean;
       };
+      if (message?.['x-tiktok-player'] !== true) return;
+      if (message.type === 'onPlayerReady') {
+        player.postMessage({ type: 'play', 'x-tiktok-player': true }, event.origin);
+      }
+      // TikTok can restore its muted startup state after it first reports ready.
+      // Request sound once playback begins and leave subsequent user settings alone.
       if (
-        message?.['x-tiktok-player'] === true &&
-        message.type === 'onPlayerReady'
-      )
-        requestPlaybackWithSound();
+        !requestedSoundOnPlayback &&
+        message.type === 'onStateChange' &&
+        message.value === 1
+      ) {
+        requestedSoundOnPlayback = true;
+        player.postMessage({ type: 'unMute', 'x-tiktok-player': true }, event.origin);
+      }
     };
 
     window.addEventListener('message', handlePlayerMessage);
@@ -327,7 +312,7 @@ function VideoDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="video-dialog"
+        className={parsed?.platform === 'instagram' ? 'video-dialog instagram-preview-dialog' : 'video-dialog'}
         aria-label={title}
         closeLabel={language === 'en' ? 'Close' : 'Đóng'}
       >
@@ -349,27 +334,12 @@ function VideoDialog({
           >
             <iframe
               ref={playerRef}
-              key={parsed.embedUrl}
+              key={canReloadPlayer ? `${parsed.embedUrl}:${playerAttempt}` : parsed.embedUrl}
               src={parsed.embedUrl}
               title={title}
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              referrerPolicy={canReloadPlayer ? 'strict-origin-when-cross-origin' : undefined}
               allowFullScreen
-              onLoad={() => {
-                if (parsed.platform !== 'tiktok') return;
-                const player = playerRef.current?.contentWindow;
-                player?.postMessage(
-                  {
-                    type: 'unMute',
-                    value: undefined,
-                    'x-tiktok-player': true,
-                  },
-                  'https://www.tiktok.com',
-                );
-                player?.postMessage(
-                  { type: 'play', value: undefined, 'x-tiktok-player': true },
-                  'https://www.tiktok.com',
-                );
-              }}
             />
           </div>
         ) : open && project ? (
@@ -379,13 +349,20 @@ function VideoDialog({
         ) : null}
         {(description || project) && (
           <div className="video-dialog-footer">
-            {description && <p>{description}</p>}
-            {project && (
-              <a href={project.videoUrl} target="_blank" rel="noreferrer">
-                {ui[language].watchOn} {platformName(project.platform)}{' '}
-                <ExternalLink />
-              </a>
-            )}
+            {parsed?.platform === 'instagram' ? (
+              <div className="instagram-preview-copy">
+                {description && <p>{description}</p>}
+                <p className="embed-audio-hint">{ui[language].embedAudioHint}</p>
+              </div>
+            ) : description && <p>{description}</p>}
+            {canReloadPlayer ? (
+              <div className="video-preview-actions">
+                <button type="button" onClick={() => setPlayerAttempt((attempt) => attempt + 1)}>
+                  {ui[language].reloadPlayer}
+                </button>
+                {watchLink}
+              </div>
+            ) : watchLink}
           </div>
         )}
       </DialogContent>
@@ -472,7 +449,7 @@ function YuutaBot({
       >
         <div className="chat-head">
           <Image
-            src="/yuuta-flame-sapphire-v3.webp"
+            src={cutMark}
             alt=""
             width={1254}
             height={1254}
@@ -511,7 +488,7 @@ function YuutaBot({
         aria-expanded={open}
       >
         <Image
-          src="/yuuta-flame-sapphire-v3.webp"
+          src={cutMark}
           alt=""
           width={1254}
           height={1254}
@@ -552,56 +529,20 @@ export function PortfolioClient({
   const role = language === 'en' ? settings.roleEn : settings.roleVi;
   const headline =
     language === 'en' ? settings.headlineEn : settings.headlineVi;
+  const mangaCuts = projects.filter((project) => project.category === 'AMV / MMV');
+  const leadCut = mangaCuts[0] ?? projects[0];
+  const motionCut = projects.find((project) => project.titleEn === 'HPBD') ??
+    projects.find((project) => project.category === 'Motion Graphics' && project !== leadCut);
+  const finalCut = mangaCuts[1] ?? projects.find((project) => project !== leadCut && project !== motionCut);
+  const cuts = [
+    { project: leadCut, style: 'lead' },
+    { project: motionCut, style: 'motion' },
+    { project: finalCut, style: 'final' },
+  ];
 
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
-
-  useEffect(() => {
-    const sparkle = (event: PointerEvent) => {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      const symbols = ['✦', '✧', '◆', '✦', '◇'];
-      for (let index = 0; index < symbols.length; index += 1) {
-        const particle = document.createElement('span');
-        const angle =
-          (Math.PI * 2 * index) / symbols.length + Math.random() * 0.7;
-        particle.className = 'click-spark';
-        particle.textContent = symbols[index];
-        particle.style.left = `${event.clientX - 7}px`;
-        particle.style.top = `${event.clientY - 7}px`;
-        particle.style.setProperty(
-          '--spark-x',
-          `${Math.cos(angle) * (30 + Math.random() * 26)}px`,
-        );
-        particle.style.setProperty(
-          '--spark-y',
-          `${Math.sin(angle) * (30 + Math.random() * 26)}px`,
-        );
-        document.body.appendChild(particle);
-        window.setTimeout(() => particle.remove(), 750);
-      }
-    };
-    document.addEventListener('pointerdown', sparkle);
-    return () => document.removeEventListener('pointerdown', sparkle);
-  }, []);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('shown');
-            observer.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.12 },
-    );
-    document
-      .querySelectorAll('.reveal-item')
-      .forEach((element) => observer.observe(element));
-    return () => observer.disconnect();
-  }, [category, shown.length]);
 
   useEffect(
     () => () => {
@@ -635,17 +576,9 @@ export function PortfolioClient({
     document.cookie = `yuuta-language=${nextLanguage}; Path=/; Max-Age=31536000; SameSite=Lax`;
   };
 
-  const changeCategory = (next: CategoryFilter, scroll = false) => {
+  const changeCategory = (next: CategoryFilter) => {
     setCategory(next);
     setVisible(6);
-    if (scroll)
-      window.setTimeout(
-        () =>
-          document
-            .getElementById('work')
-            ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-        30,
-      );
   };
 
   const openProject = (project: Project) => {
@@ -662,37 +595,11 @@ export function PortfolioClient({
   };
 
   return (
-    <main className="yuuta-site">
-      <div className="background-decorations" aria-hidden="true">
-        {backgroundDecorations.map(
-          ([symbol, left, top, size, delay, duration], index) => (
-            <span
-              key={`${symbol}-${index}`}
-              style={{
-                left,
-                top,
-                fontSize: size,
-                animationDelay: delay,
-                animationDuration: duration,
-              }}
-            >
-              {symbol}
-            </span>
-          ),
-        )}
-      </div>
-
+    <main className="yuuta-site pop-cut-site">
       <header className="site-header">
         <div className="header-inner">
           <a className="header-brand" href="#top" aria-label={t.homeLabel}>
-            <Image
-              src="/yuuta-logo-sapphire-v5.webp"
-              alt="Yuuta"
-              width={1399}
-              height={1124}
-              priority
-              unoptimized
-            />
+            <CutBrand name={settings.stageName} />
           </a>
           <nav aria-label={t.navLabel}>
             <a href="#work">{t.work}</a>
@@ -729,12 +636,62 @@ export function PortfolioClient({
         </div>
       </header>
 
-      <section className="hero" id="top">
-        <p className="hero-hello">
-          {t.hello} — {role} ✦
-        </p>
-        <p className="hero-tagline">{headline} ✦</p>
-        <SocialDock socials={socials} ariaLabel={t.socialLabel} />
+      <section className="pop-hero" id="top" aria-labelledby="pop-title">
+        <div className="pop-intro">
+          <div>
+            <p className="pop-role">{settings.stageName} <span aria-hidden="true">/</span> {role}</p>
+            <h1 id="pop-title">{/[.!?]$/.test(headline) ? headline : `${headline}.`}</h1>
+          </div>
+          <div className="pop-intro-side">
+            <p>{t.studio}</p>
+            <a className="pop-cta" href="#work">{t.browse}</a>
+          </div>
+        </div>
+        <section className="pop-stage" aria-label={t.cutList}>
+          <div className="stage-score" aria-hidden="true">
+            <i /><i /><i /><i /><i />
+          </div>
+          {cuts.map(({ project, style }) => {
+            if (!project) return null;
+            const title = language === 'en' ? project.titleEn : project.titleVi;
+            return (
+              <button
+                key={style}
+                className={`poster poster-${style}`}
+                type="button"
+                onClick={() => openProject(project)}
+                aria-label={`${t.play}: ${title} — ${project.category}${style === 'final' ? ' 02' : ''}`}
+              >
+                <span className="poster-paper">
+                  <Image
+                    className={project.thumbnailUrl ? undefined : 'poster-logo'}
+                    src={project.thumbnailUrl || cutMark}
+                    alt=""
+                    width={640}
+                    height={360}
+                    fetchPriority={style === 'lead' ? 'high' : 'auto'}
+                    unoptimized
+                  />
+                  <span className="poster-play" aria-hidden="true"><Play fill="currentColor" /></span>
+                </span>
+                <span className="poster-label">
+                  <strong>{title}</strong>
+                  <span>{project.category}</span>
+                </span>
+              </button>
+            );
+          })}
+          <span className="stage-sticker" aria-hidden="true">✳</span>
+          <span className="stage-spark" aria-hidden="true">✦</span>
+        </section>
+        <div className="pop-socials">
+          <SocialDock socials={socials} ariaLabel={t.socialLabel} />
+        </div>
+      </section>
+
+      <section className="cute-section works-section" id="work" aria-labelledby="pop-works">
+        <div className="pop-section-head">
+          <h2 id="pop-works">{t.work}</h2>
         <div
           className="hero-badges"
           role="tablist"
@@ -746,16 +703,13 @@ export function PortfolioClient({
               role="tab"
               aria-selected={category === item}
               className={`hero-badge ${category === item ? 'active' : ''}`}
-              onClick={() => changeCategory(item, true)}
+              onClick={() => changeCategory(item)}
             >
               {item}
             </button>
           ))}
         </div>
-      </section>
-
-      <section className="cute-section works-section" id="work">
-        <SectionTitle>{t.worksTitle}</SectionTitle>
+        </div>
         {shown.length ? (
           <>
             <div className="portfolio-grid">
@@ -775,7 +729,7 @@ export function PortfolioClient({
                   className={`more-button ${visible >= filtered.length ? 'less' : ''}`}
                   onClick={() =>
                     setVisible((count) =>
-                      count >= filtered.length ? 6 : filtered.length,
+                          count >= filtered.length ? 6 : filtered.length,
                     )
                   }
                 >
@@ -790,7 +744,7 @@ export function PortfolioClient({
         ) : (
           <div className="cute-empty reveal-item">
             <Image
-              src="/yuuta-logo-sapphire-v5.webp"
+              src={cutMark}
               alt=""
               width={1399}
               height={1124}
@@ -802,9 +756,11 @@ export function PortfolioClient({
         )}
       </section>
 
-      <section className="cute-section contact-cute-section" id="contact">
-        <SectionTitle>{t.contactTitle}</SectionTitle>
-        <p className="cute-section-sub">{t.contactSub}</p>
+      <section className="cute-section contact-cute-section" id="contact" aria-labelledby="pop-contact">
+        <div className="pop-contact-intro">
+          <h2 id="pop-contact">{t.contact}</h2>
+          <p className="cute-section-sub">{t.contactSub}</p>
+        </div>
         <div className="cute-contact-cards">
           <ContactCard
             icon={<SiZalo />}
@@ -838,7 +794,7 @@ export function PortfolioClient({
           aria-label={t.backToTop}
         >
           <Image
-            src="/yuuta-flame-sapphire-v3.webp"
+            src={cutMark}
             alt=""
             width={1254}
             height={1254}

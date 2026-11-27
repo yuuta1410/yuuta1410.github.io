@@ -2,6 +2,7 @@ import { getPortfolioContent } from '@/db/content';
 import { PortfolioClient } from '@/components/portfolio-client';
 import { cookies } from 'next/headers';
 import type { Language } from '@/lib/types';
+import '@/app/pop-cut.css';
 
 export const dynamic = 'force-dynamic';
 

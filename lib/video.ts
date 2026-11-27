@@ -27,12 +27,16 @@ export function parseVideoUrl(input: string): ParsedVideo | null {
   }
 
   if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
-    const id = [...parts].reverse().find((part) => /^\d+$/.test(part));
+    const isShareLink = host === 'vimeo.com' && /^\d+$/.test(parts[0] ?? '');
+    const id = isShareLink ? parts[0] : [...parts].reverse().find((part) => /^\d+$/.test(part));
     if (!id) return null;
-    const hash = url.searchParams.get('h');
+    const shareHash = isShareLink && parts.length === 2 && /^[a-z0-9]{8,}$/i.test(parts[1])
+      ? parts[1]
+      : '';
+    const hash = url.searchParams.get('h') || shareHash;
     return {
       platform: 'vimeo', id,
-      embedUrl: `https://player.vimeo.com/video/${id}${hash ? `?h=${encodeURIComponent(hash)}&` : '?'}autoplay=1&dnt=1&title=0&byline=0&portrait=0`,
+      embedUrl: `https://player.vimeo.com/video/${id}${hash ? `?h=${encodeURIComponent(hash)}&` : '?'}autoplay=1&muted=0&dnt=1&title=0&byline=0&portrait=0`,
       thumbnailUrl: '', vertical: false,
     };
   }
@@ -43,16 +47,17 @@ export function parseVideoUrl(input: string): ParsedVideo | null {
     if (!id || !/^\d+$/.test(id)) return null;
     return {
       platform: 'tiktok', id,
-      embedUrl: `https://www.tiktok.com/player/v1/${id}?autoplay=1&loop=0&rel=0&music_info=0&description=0&muted=0&volume_control=1`,
+      embedUrl: `https://www.tiktok.com/player/v1/${id}?autoplay=1&loop=0&rel=0&music_info=0&description=0&force_muted=0&volume_control=1`,
       thumbnailUrl: '', vertical: true,
     };
   }
 
   if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
     const kindIndex = parts.findIndex((part) =>
-      ['reel', 'p', 'tv'].includes(part),
+      ['reel', 'reels', 'p', 'tv'].includes(part),
     );
-    const kind = kindIndex >= 0 ? parts[kindIndex] : '';
+    const pathKind = parts[kindIndex];
+    const kind = pathKind === 'reels' ? 'reel' : pathKind;
     const id = kind ? parts[kindIndex + 1] : '';
     if (!id || !/^[\w-]+$/.test(id)) return null;
     return {

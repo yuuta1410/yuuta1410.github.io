@@ -6,6 +6,7 @@ import { apiUrl, normalizeContent } from '@/src/api';
 import { defaultContent } from '@/src/default-content';
 import '@/app/globals.css';
 import '@/app/portfolio.css';
+import '@/app/pop-cut.css';
 
 function currentLanguage(): Language {
   const match = document.cookie.match(/(?:^|; )yuuta-language=(en|vi)(?:;|$)/);
