@@ -7,7 +7,7 @@ import type {
   SocialLink,
 } from '../../lib/types';
 import { normalizeSocialPlatform, socialLinkError } from '../../lib/socials';
-import { parseVideoUrl } from '../../lib/video';
+import { hasProviderThumbnail, parseVideoUrl, videoLinkError } from '../../lib/video';
 
 interface Env {
   DB: D1Database;
@@ -100,7 +100,7 @@ function safeHttpsLink(value: unknown, allowEmpty = true): string {
 function safeThumbnailLink(value: unknown, fallback: string): string {
   const raw = text(value, 1000);
   if (!raw) return fallback;
-  if (/^\/media\/thumbnails\/[0-9a-f-]{36}\.(?:jpg|png|webp)$/.test(raw))
+  if (raw.startsWith('/media/') && thumbnailKeyPattern.test(raw.slice(7)))
     return raw;
   return safeHttpsLink(raw, false);
 }
@@ -215,7 +215,7 @@ function projectFrom(value: unknown): Project {
   const input = (value ?? {}) as JsonRecord;
   const videoUrl = safeHttpsLink(input.videoUrl, false);
   const parsed = parseVideoUrl(videoUrl);
-  if (!parsed) throw new Error('Use a valid YouTube, Vimeo, TikTok or Instagram video link');
+  if (!parsed) throw new Error(videoLinkError);
   const category = text(input.category, 30) as Category;
   if (!categories.includes(category)) throw new Error('Invalid category');
   const titleEn = text(input.titleEn, 240);
@@ -233,7 +233,7 @@ function projectFrom(value: unknown): Project {
     category,
     videoUrl,
     platform: parsed.platform,
-    thumbnailUrl: safeThumbnailLink(input.thumbnailUrl, parsed.thumbnailUrl),
+    thumbnailUrl: safeThumbnailLink(input.thumbnailUrl, input.thumbnailUrl === undefined ? parsed.thumbnailUrl : ''),
     sortOrder: number(input.sortOrder),
     published: Boolean(input.published),
     createdAt: text(input.createdAt, 100) || now,
@@ -549,95 +549,181 @@ async function uploadThumbnail(request: Request, env: Env): Promise<Response> {
   }
 }
 
-async function providerThumbnail(videoUrl: string): Promise<string> {
-  const parsed = parseVideoUrl(videoUrl);
-  if (!parsed) return '';
-  if (parsed.thumbnailUrl) return parsed.thumbnailUrl;
+async function readThumbnailResponse(response: Response, limit: number): Promise<ArrayBuffer> {
+  const reader = response.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > limit) {
+        await reader.cancel();
+        throw new Error('Thumbnail response is too large');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes.buffer;
+}
 
-  const endpoint =
-    parsed.platform === 'tiktok'
-      ? `https://www.tiktok.com/oembed?url=${encodeURIComponent(videoUrl)}`
-      : parsed.platform === 'vimeo'
-        ? `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(videoUrl)}`
-        : parsed.platform === 'instagram'
-          ? `https://www.instagram.com/oembed/?url=${encodeURIComponent(videoUrl)}&omitscript=true`
-          : '';
-  if (!endpoint) return '';
-
-  const response = await fetch(endpoint, {
-    headers: { accept: 'application/json', 'user-agent': 'yuuta-portfolio' },
+async function tiktokPublicCover(page: string, id: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(page, {
+    headers: { accept: 'text/html' },
+    redirect: 'manual',
+    signal,
   });
-  if (!response.ok || !response.headers.get('content-type')?.includes('json'))
+  if (!response.ok) return '';
+  const html = new TextDecoder().decode(await readThumbnailResponse(response, 2 * 1024 * 1024));
+  // TikTok oEmbed often omits the image. Use the cover of the same public video.
+  const data = html.match(/<script\b[^>]*\bid=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
+  if (!data) return '';
+  const state = JSON.parse(data) as {
+    __DEFAULT_SCOPE__?: {
+      'webapp.video-detail'?: {
+        statusCode?: number;
+        itemInfo?: {
+          itemStruct?: {
+            id?: string;
+            privateItem?: boolean;
+            forFriend?: boolean;
+            secret?: boolean;
+            video?: { cover?: string; originCover?: string };
+          };
+        };
+      };
+    };
+  };
+  const detail = state.__DEFAULT_SCOPE__?.['webapp.video-detail'];
+  const item = detail?.itemInfo?.itemStruct;
+  if (detail?.statusCode !== 0 || item?.id !== id || item.privateItem || item.forFriend || item.secret)
     return '';
-  const data = (await response.json()) as { thumbnail_url?: unknown };
-  return typeof data.thumbnail_url === 'string' &&
-    data.thumbnail_url.startsWith('https://')
-    ? data.thumbnail_url
-    : '';
+  return item.video?.cover || item.video?.originCover || '';
+}
+
+function tiktokPostPath(videoUrl: string): string {
+  return new URL(videoUrl).pathname.match(/^(\/@[\w.-]+\/video\/\d+)\/?$/)?.[1] ?? '';
+}
+
+async function providerThumbnail(
+  videoUrl: string,
+  parsed: NonNullable<ReturnType<typeof parseVideoUrl>>,
+  signal: AbortSignal,
+): Promise<string> {
+  if (parsed.thumbnailUrl) return parsed.thumbnailUrl;
+  if (!hasProviderThumbnail(parsed.platform)) return '';
+  let page = videoUrl;
+  if (parsed.platform === 'tiktok') {
+    const path = tiktokPostPath(videoUrl);
+    if (!path) return '';
+    page = 'https://www.tiktok.com' + path;
+  }
+  const endpoint = parsed.platform === 'tiktok'
+    ? 'https://www.tiktok.com/oembed?url='
+    : 'https://vimeo.com/api/oembed.json?url=';
+  const response = await fetch(endpoint + encodeURIComponent(page), {
+    headers: { accept: 'application/json' },
+    redirect: 'manual',
+    signal,
+  });
+  if (response.status === 429 || response.status >= 500)
+    throw new Error('Thumbnail provider is temporarily unavailable');
+  if (!response.ok) return '';
+  if (response.headers.get('content-type')?.includes('json')) {
+    const body = new TextDecoder().decode(await readThumbnailResponse(response, 128 * 1024));
+    const data = JSON.parse(body) as { thumbnail_url?: unknown };
+    if (typeof data.thumbnail_url === 'string' && data.thumbnail_url) return data.thumbnail_url;
+  }
+  return parsed.platform === 'tiktok' ? tiktokPublicCover(page, parsed.id, signal) : '';
 }
 
 async function cacheProviderThumbnail(
   request: Request,
   env: Env,
-  videoUrl: string,
+  parsed: NonNullable<ReturnType<typeof parseVideoUrl>>,
   sourceUrl: string,
+  signal: AbortSignal,
 ): Promise<string> {
-  const parsed = parseVideoUrl(videoUrl);
-  if (!parsed || !sourceUrl) return '';
-  const response = await fetch(sourceUrl, {
+  const source = new URL(sourceUrl);
+  const domain = {
+    youtube: ['ytimg.com'],
+    vimeo: ['vimeocdn.com'],
+    tiktok: ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com'],
+    instagram: [],
+    threads: [],
+    x: [],
+  }[parsed.platform];
+  if (source.protocol !== 'https:' || source.port || source.username || source.password ||
+      !domain.some((host) => source.hostname === host || source.hostname.endsWith('.' + host)))
+    return '';
+  const response = await fetch(source, {
     headers: { accept: 'image/webp,image/png,image/jpeg' },
+    redirect: 'manual',
+    signal,
   });
+  if (response.status === 429 || response.status >= 500)
+    throw new Error('Thumbnail image is temporarily unavailable');
   if (!response.ok) return '';
-  const declaredLength = Number(response.headers.get('content-length') || 0);
-  if (declaredLength > maxThumbnailSize) return '';
-  const buffer = await response.arrayBuffer();
-  if (!buffer.byteLength || buffer.byteLength > maxThumbnailSize) return '';
+  const buffer = await readThumbnailResponse(response, maxThumbnailSize);
   const detected = detectedImageType(new Uint8Array(buffer));
   if (!detected) return '';
-  const key = `thumbnails/auto-${parsed.platform}-${parsed.id}.${detected.extension}`;
+  if (parsed.platform === 'youtube') return source.href;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
+  const version = bytesToBase64Url(digest).slice(0, 12);
+  const key = 'thumbnails/auto-' + parsed.platform + '-' + parsed.id + '-' + version + '.' + detected.extension;
+  if (!thumbnailKeyPattern.test(key)) return '';
   await env.MEDIA.put(key, buffer, {
     metadata: { contentType: detected.contentType },
   });
-  return `${new URL(request.url).origin}/media/${key}`;
+  return new URL('/media/' + key, request.url).href;
 }
 
 async function resolveThumbnail(request: Request, env: Env): Promise<Response> {
+  let videoUrl: string;
   try {
     const body = (await request.json()) as JsonRecord;
-    const videoUrl = safeHttpsLink(body.videoUrl, false);
-    const parsed = parseVideoUrl(videoUrl);
-    if (!parsed)
-      throw new Error(
-        'Use a valid YouTube, Vimeo, TikTok or Instagram video link',
-      );
-    const sourceUrl = await providerThumbnail(videoUrl);
-    if (!sourceUrl)
-      return json(request, env, { ok: true, url: '', fallback: true });
-    const cachedUrl = await cacheProviderThumbnail(
-      request,
-      env,
-      videoUrl,
-      sourceUrl,
-    );
-    return json(request, env, {
-      ok: true,
-      url: cachedUrl || sourceUrl,
-      fallback: !cachedUrl,
-    });
-  } catch (error) {
-    return json(
-      request,
-      env,
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Unable to detect thumbnail',
-      },
-      400,
-    );
+    videoUrl = safeHttpsLink(body.videoUrl, false);
+  } catch {
+    return json(request, env, { error: 'Use a valid HTTPS video link' }, 400);
+  }
+  const parsed = parseVideoUrl(videoUrl);
+  if (!parsed)
+    return json(request, env, { error: videoLinkError }, 400);
+  try {
+    const tiktokPath = parsed.platform === 'tiktok' ? tiktokPostPath(videoUrl) : '';
+    const recentCoverKey = tiktokPath ? 'recent-tiktok-cover' + tiktokPath.toLowerCase() : '';
+    if (recentCoverKey) {
+      const recent = await env.MEDIA.get(recentCoverKey);
+      if (recent && recent.startsWith('thumbnails/auto-tiktok-' + parsed.id + '-') && thumbnailKeyPattern.test(recent)) {
+        const url = new URL('/media/' + recent, request.url).href;
+        return json(request, env, { ok: true, url, fallback: false });
+      }
+    }
+
+    const signal = AbortSignal.timeout(8_000);
+    const source = await providerThumbnail(videoUrl, parsed, signal);
+    const url = source ? await cacheProviderThumbnail(request, env, parsed, source, signal) : '';
+    if (recentCoverKey && url) {
+      const storedCover = new URL(url).pathname.slice('/media/'.length);
+      // A short lookup cache avoids re-fetching the same verified public cover on edit.
+      await env.MEDIA.put(recentCoverKey, storedCover, { expirationTtl: 300 }).catch(() => {});
+    }
+    return json(request, env, { ok: true, url, fallback: !url });
+  } catch {
+    return json(request, env, { error: 'Could not load the provider thumbnail. Try again.' }, 502);
   }
 }
+
 
 async function media(request: Request, env: Env, key: string): Promise<Response> {
   if (!thumbnailKeyPattern.test(key))

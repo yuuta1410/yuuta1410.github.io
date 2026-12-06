@@ -4,7 +4,7 @@ export type Category =
   | 'AMV / MMV'
   | 'Music Video'
   | 'Other';
-export type VideoPlatform = 'youtube' | 'vimeo' | 'tiktok' | 'instagram';
+export type VideoPlatform = 'youtube' | 'vimeo' | 'tiktok' | 'instagram' | 'threads' | 'x';
 
 export type SiteSettings = {
   name: string;

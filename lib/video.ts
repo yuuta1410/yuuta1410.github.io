@@ -1,5 +1,16 @@
 import type { VideoPlatform } from './types';
 
+export const videoLinkError =
+  'Use a valid YouTube, Vimeo, TikTok, Instagram, Threads or X media link';
+
+export function isPostEmbed(platform: VideoPlatform): boolean {
+  return platform === 'threads' || platform === 'x';
+}
+
+export function hasProviderThumbnail(platform: VideoPlatform): boolean {
+  return platform === 'youtube' || platform === 'vimeo' || platform === 'tiktok';
+}
+
 export type ParsedVideo = {
   platform: VideoPlatform;
   id: string;
@@ -66,9 +77,39 @@ export function parseVideoUrl(input: string): ParsedVideo | null {
       thumbnailUrl: '', vertical: kind === 'reel',
     };
   }
+  if (url.protocol !== 'https:' || url.port || url.username || url.password)
+    return null;
+
+  if (host === 'threads.com' || host === 'threads.net') {
+    const id = url.pathname.match(/^\/(?:@[\w.]+\/post|t)\/([\w-]{5,64})\/?$/)?.[1];
+    if (!id) return null;
+    return {
+      platform: 'threads', id,
+      embedUrl: `https://www.threads.com/t/${id}/embed/`,
+      thumbnailUrl: '', vertical: false,
+    };
+  }
+
+  if (['x.com', 'twitter.com', 'mobile.twitter.com'].includes(host)) {
+    const id = url.pathname.match(/^\/(?:[\w]{1,15}\/status|i\/web\/status)\/(\d{1,20})(?:\/(?:video|photo)\/[1-9]\d*)?\/?$/)?.[1];
+    if (!id) return null;
+    return {
+      platform: 'x', id,
+      embedUrl: `https://platform.x.com/embed/Tweet.html?dnt=true&id=${id}`,
+      thumbnailUrl: '', vertical: false,
+    };
+  }
+
   return null;
 }
 
 export function platformName(platform: VideoPlatform): string {
-  return platform === 'youtube' ? 'YouTube' : platform === 'vimeo' ? 'Vimeo' : platform === 'tiktok' ? 'TikTok' : 'Instagram';
+  return {
+    youtube: 'YouTube',
+    vimeo: 'Vimeo',
+    tiktok: 'TikTok',
+    instagram: 'Instagram',
+    threads: 'Threads',
+    x: 'X',
+  }[platform] ?? 'Instagram';
 }

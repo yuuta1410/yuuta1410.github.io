@@ -27,7 +27,7 @@ import type {
 import { SocialGlyph } from '@/components/social-glyph';
 import { CutBrand, cutMark } from '@/components/cut-brand';
 import { pickFeaturedProjects } from '@/lib/featured-projects';
-import { parseVideoUrl, platformName } from '@/lib/video';
+import { isPostEmbed, parseVideoUrl, platformName } from '@/lib/video';
 
 type CategoryFilter = 'All' | Category;
 
@@ -68,6 +68,9 @@ const ui = {
     copied: 'Copied to clipboard!',
     copyFailed: 'Could not copy. Please copy it manually.',
     watchOn: 'Watch on',
+    openOn: 'Open on',
+    previewPost: 'Preview post',
+    postEmbedHint: 'Use Play in the post. If playback is unavailable, open the original post.',
     embedAudioHint: 'Press Play inside the Reel to start. Use the speaker button if Instagram starts muted.',
     reloadPlayer: 'Reload player',
     unavailable: 'This video cannot be embedded.',
@@ -121,6 +124,9 @@ const ui = {
     copied: 'Đã sao chép!',
     copyFailed: 'Không thể sao chép. Vui lòng sao chép thủ công.',
     watchOn: 'Xem trên',
+    openOn: 'Mở trên',
+    previewPost: 'Xem bài đăng',
+    postEmbedHint: 'Bấm Phát trong bài đăng. Nếu video không phát được, hãy mở bài gốc.',
     embedAudioHint: 'Bấm nút Phát trong Reel để bắt đầu. Nếu Instagram tắt tiếng, hãy bấm biểu tượng loa.',
     reloadPlayer: 'Tải lại trình phát',
     unavailable: 'Video này không thể nhúng trực tiếp.',
@@ -197,6 +203,8 @@ function ProjectCard({
   onOpen: () => void;
 }) {
   const title = language === 'en' ? project.titleEn : project.titleVi;
+  const isPost = isPostEmbed(project.platform);
+  const t = ui[language];
   return (
     <article
       className="portfolio-card reveal-item"
@@ -205,7 +213,7 @@ function ProjectCard({
       <button
         className={`project-thumb platform-${project.platform}`}
         onClick={onOpen}
-        aria-label={`${ui[language].play}: ${title}`}
+        aria-label={`${isPost ? t.previewPost : t.play}: ${title}`}
         style={
           project.thumbnailUrl
             ? { backgroundImage: `url(${project.thumbnailUrl})` }
@@ -233,7 +241,7 @@ function ProjectCard({
           <h3>{title}</h3>
         </div>
         <div className="portfolio-card-actions">
-          <a href={project.videoUrl} target="_blank" rel="noreferrer" aria-label={`${ui[language].watchOn} ${platformName(project.platform)}: ${title}`}>
+          <a href={project.videoUrl} target="_blank" rel="noreferrer" aria-label={`${isPost ? t.openOn : t.watchOn} ${platformName(project.platform)}: ${title}`}>
             {platformName(project.platform)} <ExternalLink aria-hidden />
           </a>
         </div>
@@ -256,7 +264,15 @@ function VideoDialog({
   const parsed = project ? parseVideoUrl(project.videoUrl) : null;
   const playerRef = useRef<HTMLIFrameElement>(null);
   const [playerAttempt, setPlayerAttempt] = useState(0);
-  const canReloadPlayer = parsed?.platform === 'vimeo' || parsed?.platform === 'instagram';
+  const [postSize, setPostSize] = useState<{ key: string; height: number } | null>(null);
+  const isPost = Boolean(parsed && isPostEmbed(parsed.platform));
+  const canReloadPlayer = isPost || parsed?.platform === 'vimeo' || parsed?.platform === 'instagram';
+  const t = ui[language];
+  const embedUrl = parsed?.platform === 'x'
+    ? parsed.embedUrl + '&lang=' + language
+    : parsed?.embedUrl;
+  const playerKey = canReloadPlayer ? `${embedUrl}:${playerAttempt}` : embedUrl;
+  const postPlatform = parsed?.platform;
   const title = project
     ? language === 'en'
       ? project.titleEn
@@ -269,7 +285,7 @@ function VideoDialog({
     : '';
   const watchLink = project && (
     <a href={project.videoUrl} target="_blank" rel="noreferrer">
-      {ui[language].watchOn} {platformName(project.platform)} <ExternalLink />
+      {isPost ? t.openOn : t.watchOn} {platformName(project.platform)} <ExternalLink />
     </a>
   );
 
@@ -310,10 +326,35 @@ function VideoDialog({
     return () => window.removeEventListener('message', handlePlayerMessage);
   }, [open, parsed?.id, parsed?.platform]);
 
+  useEffect(() => {
+    if (!open || !isPost || !playerKey) return;
+    const resizePost = (event: MessageEvent) => {
+      if (event.source !== playerRef.current?.contentWindow) return;
+      let height: unknown;
+      if (postPlatform === 'threads' && event.origin === 'https://www.threads.com') {
+        height = event.data;
+      } else if (
+        postPlatform === 'x' &&
+        (event.origin === 'https://platform.x.com' || event.origin === 'https://platform.twitter.com')
+      ) {
+        const message = event.data?.['twttr.embed'];
+        if (message?.method === 'twttr.private.resize') height = message.params?.[0]?.height;
+      }
+      if (typeof height !== 'number' || !Number.isFinite(height) || height < 1) return;
+      const nextHeight = Math.max(160, Math.ceil(height) + 1);
+      setPostSize((current) => current?.key === playerKey && current.height === nextHeight
+        ? current
+        : { key: playerKey, height: nextHeight },
+      );
+    };
+    window.addEventListener('message', resizePost);
+    return () => window.removeEventListener('message', resizePost);
+  }, [open, isPost, playerKey, postPlatform]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={parsed?.platform === 'instagram' ? 'video-dialog instagram-preview-dialog' : 'video-dialog'}
+        className={isPost ? 'video-dialog social-post-dialog' : parsed?.platform === 'instagram' ? 'video-dialog instagram-preview-dialog' : 'video-dialog'}
         aria-label={title}
         closeLabel={language === 'en' ? 'Close' : 'Đóng'}
       >
@@ -329,14 +370,15 @@ function VideoDialog({
             )}
           </div>
         </DialogHeader>
-        {open && project && parsed ? (
+        {open && project && parsed && embedUrl ? (
           <div
-            className={`player-shell${parsed.vertical ? ' vertical' : ''}${parsed.platform === 'youtube' ? ' youtube-native-player' : ''}`}
+            className={`player-shell${parsed.vertical ? ' vertical' : ''}${parsed.platform === 'youtube' ? ' youtube-native-player' : ''}${isPost ? ' social-post-player' : ''}`}
+            style={isPost && postSize && postSize.key === playerKey ? { height: `min(${postSize.height}px, 64dvh, 620px)` } : undefined}
           >
             <iframe
               ref={playerRef}
-              key={canReloadPlayer ? `${parsed.embedUrl}:${playerAttempt}` : parsed.embedUrl}
-              src={parsed.embedUrl}
+              key={playerKey}
+              src={embedUrl}
               title={title}
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               referrerPolicy={canReloadPlayer ? 'strict-origin-when-cross-origin' : undefined}
@@ -350,10 +392,10 @@ function VideoDialog({
         ) : null}
         {(description || project) && (
           <div className="video-dialog-footer">
-            {parsed?.platform === 'instagram' ? (
-              <div className="instagram-preview-copy">
+            {isPost || parsed?.platform === 'instagram' ? (
+              <div className="embedded-preview-copy">
                 {description && <p>{description}</p>}
-                <p className="embed-audio-hint">{ui[language].embedAudioHint}</p>
+                <p className="embed-audio-hint">{isPost ? t.postEmbedHint : t.embedAudioHint}</p>
               </div>
             ) : description && <p>{description}</p>}
             {canReloadPlayer ? (
@@ -657,7 +699,7 @@ export function PortfolioClient({
                 className={`poster poster-${style}`}
                 type="button"
                 onClick={() => openProject(project)}
-                aria-label={`${t.play}: ${title} — ${project.category}${style === 'final' ? ' 02' : ''}`}
+                aria-label={`${isPostEmbed(project.platform) ? t.previewPost : t.play}: ${title} — ${project.category}${style === 'final' ? ' 02' : ''}`}
               >
                 <span className="poster-paper">
                   <Image

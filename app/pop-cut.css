@@ -574,7 +574,16 @@
 .instagram-preview-dialog .player-shell.vertical {
   width: min(430px, 100%, max(11.5rem, calc(56.25dvh - 8.375rem)));
 }
-.instagram-preview-copy { display: grid; min-width: 0; gap: 5px; }
+.embedded-preview-copy { display: grid; min-width: 0; gap: 5px; }
+.video-dialog.social-post-dialog {
+  width: min(620px, calc(100vw - 24px));
+  grid-auto-rows: max-content;
+}
+.social-post-dialog .player-shell.social-post-player {
+  height: clamp(220px, 64dvh, 620px);
+  aspect-ratio: auto;
+  background: var(--paper);
+}
 .video-dialog-footer .video-preview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .video-preview-actions button {
   min-height: 44px;

@@ -2,7 +2,8 @@
 
 /* oxlint-disable next/no-html-link-for-pages -- Native anchors avoid a Vinext RSC prefetch runtime error. */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import Image from 'next/image';
 import {
   ArrowDown,
   ArrowUp,
@@ -50,8 +51,8 @@ import {
   normalizeSocialPlatform,
   socialPlatformSuggestions,
 } from '@/lib/socials';
-import { parseVideoUrl, platformName } from '@/lib/video';
-import { adminFetch, normalizeContent } from '@/src/api';
+import { hasProviderThumbnail, parseVideoUrl, platformName } from '@/lib/video';
+import { API_BASE, adminFetch, normalizeContent } from '@/src/api';
 
 const adminSections = [
   {
@@ -98,6 +99,23 @@ type ProjectDropTarget = {
   edge: 'before' | 'after';
 };
 
+type SocialDrag = {
+  id: string;
+  pointerId: number;
+  startY: number;
+  x: number;
+  y: number;
+  frame: number;
+  target: ProjectDropTarget | null;
+};
+
+function socialTarget(list: HTMLDivElement | null, x: number, y: number): ProjectDropTarget | null {
+  const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-social-id]');
+  if (!row || !list?.contains(row) || !row.dataset.socialId) return null;
+  const { top, height } = row.getBoundingClientRect();
+  return { id: row.dataset.socialId, edge: y < top + height / 2 ? 'before' : 'after' };
+}
+
 const blankProject = (projects: Project[] = []): Project => ({
   id: '',
   titleEn: '',
@@ -124,9 +142,39 @@ function searchKey(text: string): string {
     .replaceAll('đ', 'd');
 }
 
+type ThumbnailResult = {
+  projectId: string;
+  videoUrl: string;
+  status: 'found' | 'unavailable' | 'failed' | 'removed';
+};
+
+function storedThumbnailPath(value: string): string {
+  try {
+    const url = new URL(value, API_BASE);
+    if (
+      url.origin === new URL(API_BASE).origin &&
+      /^\/media\/thumbnails\/(?:[0-9a-f-]{36}|auto-(?:youtube|vimeo|tiktok|instagram)-[\w-]{1,100})\.(?:jpg|png|webp)$/.test(url.pathname)
+    ) return url.pathname;
+  } catch {
+    // Handled by the image URL field.
+  }
+  return '';
+}
+
+function isProviderThumbnail(videoUrl: string, thumbnailUrl: string): boolean {
+  const video = parseVideoUrl(videoUrl);
+  if (!video || !thumbnailUrl) return false;
+  if (video.thumbnailUrl === thumbnailUrl) return true;
+  const path = storedThumbnailPath(thumbnailUrl);
+  const key = path.replace(/\.(?:jpg|png|webp)$/, '');
+  const prefix = '/media/thumbnails/auto-' + video.platform + '-' + video.id;
+  return key === prefix ||
+    (key.startsWith(prefix + '-') && key.slice(prefix.length + 1).length === 12);
+}
+
 function thumbnailUrlError(value: string): string {
   const raw = value.trim();
-  if (!raw) return '';
+  if (!raw || storedThumbnailPath(raw)) return '';
   if (raw.startsWith('/api/thumbnail?')) {
     const url = new URL(raw, 'https://portfolio.local');
     const key = url.searchParams.get('key') ?? '';
@@ -175,6 +223,9 @@ export function AdminClient({
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [featuredProjects, setFeaturedProjects] = useState(automaticHighlights);
   const [socials, setSocials] = useState<SocialLink[]>([]);
+  const [socialDrop, setSocialDrop] = useState<{ id: string; target: ProjectDropTarget | null } | null>(null);
+  const socialListRef = useRef<HTMLDivElement>(null);
+  const socialDragRef = useRef<SocialDrag | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -185,11 +236,9 @@ export function AdminClient({
   const [projectDropTarget, setProjectDropTarget] =
     useState<ProjectDropTarget | null>(null);
   const [thumbnailUploading, setThumbnailUploading] = useState(false);
-  const [thumbnailResolving, setThumbnailResolving] = useState(false);
-  const [resolvedThumbnail, setResolvedThumbnail] = useState({
-    videoUrl: '',
-    url: '',
-  });
+  const [resolvedThumbnail, setResolvedThumbnail] = useState<ThumbnailResult | null>(null);
+  const [replaceThumbnail, setReplaceThumbnail] = useState(false);
+  const [failedThumbnail, setFailedThumbnail] = useState('');
   const thumbnailInputRef = useRef<HTMLInputElement>(null);
   const projectSearchRef = useRef<HTMLInputElement>(null);
   const projectListRef = useRef<HTMLDivElement>(null);
@@ -244,7 +293,7 @@ export function AdminClient({
       setContent(normalized);
       setSettings(normalized.settings);
       setFeaturedProjects(normalized.featuredProjects ?? automaticHighlights);
-      setSocials(normalized.socials);
+      if (payload.action === 'save-socials') setSocials(normalized.socials);
       setMessage(success);
       return normalized;
     } catch (cause) {
@@ -261,59 +310,56 @@ export function AdminClient({
     () => parseVideoUrl(project.videoUrl),
     [project.videoUrl],
   );
-  const automaticThumbnail =
-    parsedVideo?.thumbnailUrl ||
-    (resolvedThumbnail.videoUrl === project.videoUrl
-      ? resolvedThumbnail.url
-      : '');
-  const hasCustomThumbnail = Boolean(
-    project.thumbnailUrl && project.thumbnailUrl !== automaticThumbnail,
-  );
+  const currentLookup =
+    resolvedThumbnail?.projectId === project.id &&
+    resolvedThumbnail.videoUrl === project.videoUrl
+      ? resolvedThumbnail
+      : null;
   const currentThumbnailUrlError = thumbnailUrlError(project.thumbnailUrl);
+  const canResolveCover = Boolean(parsedVideo && hasProviderThumbnail(parsedVideo.platform));
+  const thumbnailLoadFailed = Boolean(project.thumbnailUrl && project.thumbnailUrl === failedThumbnail);
   const automaticThumbnailPending = Boolean(
-    parsedVideo &&
-    !parsedVideo.thumbnailUrl &&
-    !project.thumbnailUrl &&
-    resolvedThumbnail.videoUrl !== project.videoUrl,
+    canResolveCover && (!project.thumbnailUrl || replaceThumbnail) && !currentLookup,
+  );
+  const hasCustomThumbnail = Boolean(
+    project.thumbnailUrl && !isProviderThumbnail(project.videoUrl, project.thumbnailUrl),
   );
 
   const updateProjectUrl = (videoUrl: string) => {
-    const parsed = parseVideoUrl(videoUrl);
-    setProject((current) => {
-      const previousAutoThumbnail =
-        parseVideoUrl(current.videoUrl)?.thumbnailUrl ||
-        (resolvedThumbnail.videoUrl === current.videoUrl
-          ? resolvedThumbnail.url
-          : '');
-      const hasCustomThumbnail = Boolean(
-        current.thumbnailUrl && current.thumbnailUrl !== previousAutoThumbnail,
-      );
-      return {
-        ...current,
-        videoUrl,
-        platform: parsed?.platform ?? current.platform,
-        thumbnailUrl: hasCustomThumbnail
-          ? current.thumbnailUrl
-          : parsed?.thumbnailUrl || '',
-      };
-    });
-    if (videoUrl !== resolvedThumbnail.videoUrl)
-      setResolvedThumbnail({ videoUrl: '', url: '' });
+    const previous = parseVideoUrl(project.videoUrl);
+    const next = parseVideoUrl(videoUrl);
+    const sameVideo = Boolean(previous && next && previous.platform === next.platform && previous.id === next.id);
+    setProject((current) => ({
+      ...current,
+      videoUrl,
+      platform: next?.platform ?? current.platform,
+      thumbnailUrl: sameVideo || hasCustomThumbnail ? current.thumbnailUrl : '',
+    }));
+    setResolvedThumbnail(null);
+    setReplaceThumbnail(false);
+    setFailedThumbnail('');
   };
 
+  const retryThumbnail = () => {
+    setResolvedThumbnail(null);
+    setReplaceThumbnail(true);
+    setFailedThumbnail('');
+  };
+
+  const { id: lookupProjectId, videoUrl: lookupVideoUrl, thumbnailUrl: lookupThumbnailUrl } = project;
   useEffect(() => {
-    if (
-      !parsedVideo ||
-      parsedVideo.thumbnailUrl ||
-      project.thumbnailUrl ||
-      resolvedThumbnail.videoUrl === project.videoUrl
-    )
-      return;
+    if (section !== 'projects' || !automaticThumbnailPending || thumbnailUploading) return;
 
     const controller = new AbortController();
-    const videoUrl = project.videoUrl;
+    const projectId = lookupProjectId;
+    const videoUrl = lookupVideoUrl;
+    const result = { projectId, videoUrl };
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      setResolvedThumbnail({ ...result, status: 'failed' });
+      setReplaceThumbnail(false);
+    }, 12_000);
     const task = window.setTimeout(async () => {
-      setThumbnailResolving(true);
       try {
         const response = await adminFetch('/api/admin/thumbnail/resolve', {
           method: 'POST',
@@ -321,39 +367,36 @@ export function AdminClient({
           body: JSON.stringify({ videoUrl }),
           signal: controller.signal,
         });
-        const data = (await response.json()) as {
-          error?: string;
-          url?: string;
-        };
-        if (!response.ok)
-          throw new Error(data.error || 'Unable to detect thumbnail');
-        const url = data.url || '';
-        setResolvedThumbnail({ videoUrl, url });
+        const data = (await response.json()) as { url?: string };
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw new Error('Unable to detect thumbnail');
+        const url = data.url;
         if (url) {
+          setFailedThumbnail('');
           setProject((current) =>
-            current.videoUrl === videoUrl && !current.thumbnailUrl
+            current.id === projectId &&
+            current.videoUrl === videoUrl &&
+            current.thumbnailUrl === lookupThumbnailUrl
               ? { ...current, thumbnailUrl: url }
               : current,
           );
         }
+        setResolvedThumbnail({ ...result, status: url ? 'found' : 'unavailable' });
       } catch {
         if (!controller.signal.aborted)
-          setResolvedThumbnail({ videoUrl, url: '' });
+          setResolvedThumbnail({ ...result, status: 'failed' });
       } finally {
-        setThumbnailResolving(false);
+        window.clearTimeout(deadline);
+        if (!controller.signal.aborted) setReplaceThumbnail(false);
       }
     }, 350);
 
     return () => {
       window.clearTimeout(task);
+      window.clearTimeout(deadline);
       controller.abort();
     };
-  }, [
-    parsedVideo,
-    project.thumbnailUrl,
-    project.videoUrl,
-    resolvedThumbnail.videoUrl,
-  ]);
+  }, [section, automaticThumbnailPending, thumbnailUploading, lookupProjectId, lookupVideoUrl, lookupThumbnailUrl]);
 
   const uploadThumbnail = async (file?: File) => {
     if (!file) return;
@@ -385,7 +428,15 @@ export function AdminClient({
       const data = (await response.json()) as { error?: string; url?: string };
       if (!response.ok || !data.url)
         throw new Error(data.error || 'Unable to upload thumbnail');
-      setProject((current) => ({ ...current, thumbnailUrl: data.url! }));
+      const thumbnailUrl = data.url;
+      setProject((current) =>
+        current.id === project.id && current.videoUrl === project.videoUrl &&
+        current.thumbnailUrl === project.thumbnailUrl
+          ? { ...current, thumbnailUrl }
+          : current,
+      );
+      setFailedThumbnail('');
+      setReplaceThumbnail(false);
       setMessage('Thumbnail uploaded. Save the project to publish it.');
     } catch (cause) {
       setError(
@@ -399,7 +450,15 @@ export function AdminClient({
 
   const saveProject = async () => {
     const updated = await send(
-      { action: 'save-project', project },
+      {
+        action: 'save-project',
+        project: {
+          ...project,
+          thumbnailUrl: thumbnailLoadFailed
+            ? ''
+            : storedThumbnailPath(project.thumbnailUrl) || project.thumbnailUrl,
+        },
+      },
       project.id
         ? 'Project updated.'
         : project.published
@@ -498,18 +557,60 @@ export function AdminClient({
     setSocials((current) =>
       current.map((item) => (item.id === id ? { ...item, ...patch } : item)),
     );
-  const moveSocial = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
-    if (target < 0 || target >= socials.length) return;
+  const reorderSocial = (id: string, target: ProjectDropTarget) => {
+    if (saving || id === target.id) return;
     setSocials((current) => {
-      const next = [...current];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next.map((item, position) => ({
-        ...item,
-        sortOrder: position + 1,
-      }));
+      const source = current.find((item) => item.id === id);
+      const next = current.filter((item) => item.id !== id);
+      const position = next.findIndex((item) => item.id === target.id);
+      if (!source || position < 0) return current;
+      next.splice(position + (target.edge === 'after' ? 1 : 0), 0, source);
+      if (next.every((item, index) => item.id === current[index].id)) return current;
+      return next.map((item, index) => ({ ...item, sortOrder: index + 1 }));
     });
   };
+
+  const moveSocial = (index: number, direction: -1 | 1) => {
+    const target = socials[index + direction];
+    if (target) reorderSocial(socials[index].id, { id: target.id, edge: direction < 0 ? 'before' : 'after' });
+  };
+
+  const endSocialDrag = (event?: PointerEvent<HTMLButtonElement>, drop = false) => {
+    const drag = socialDragRef.current;
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+    socialDragRef.current = null;
+    cancelAnimationFrame(drag.frame);
+    setSocialDrop(null);
+    if (drop && event && drag.frame) {
+      const target = socialTarget(socialListRef.current, event.clientX, event.clientY);
+      if (target) reorderSocial(drag.id, target);
+    }
+  };
+
+  const updateSocialDrag = () => {
+    const drag = socialDragRef.current;
+    const list = socialListRef.current;
+    if (!drag || !list) return;
+    const { left, right, top, bottom } = list.getBoundingClientRect();
+    const edge = 42;
+    if (drag.x >= left && drag.x <= right) {
+      if (drag.y < edge && top < edge) window.scrollBy({ top: -12, behavior: 'instant' });
+      if (drag.y > window.innerHeight - edge && bottom > window.innerHeight - edge)
+        window.scrollBy({ top: 12, behavior: 'instant' });
+    }
+    const hit = socialTarget(list, drag.x, drag.y);
+    const target = hit?.id === drag.id ? null : hit;
+    if (target?.id !== drag.target?.id || target?.edge !== drag.target?.edge) {
+      drag.target = target;
+      setSocialDrop({ id: drag.id, target });
+    }
+    drag.frame = requestAnimationFrame(updateSocialDrag);
+  };
+
+  useEffect(() => () => {
+    if (socialDragRef.current) cancelAnimationFrame(socialDragRef.current.frame);
+  }, []);
+
   const addSocial = () => {
     const id = `custom-${crypto.randomUUID()}`;
     setSocials((current) => [
@@ -561,6 +662,9 @@ export function AdminClient({
 
   const selectProject = (item: Project, focusVideoUrl = false) => {
     setProject(item);
+    setResolvedThumbnail(null);
+    setReplaceThumbnail(false);
+    setFailedThumbnail('');
     setDeleteTarget('');
     setMessage('');
     setError('');
@@ -575,12 +679,13 @@ export function AdminClient({
   const projectInvalid =
     !parsedVideo || !project.titleEn.trim() || !project.titleVi.trim();
   const thumbnailBusy =
-    thumbnailUploading || thumbnailResolving || automaticThumbnailPending;
+    thumbnailUploading || automaticThumbnailPending;
   const saveDisabled =
     saving ||
     (section === 'projects' &&
       (thumbnailBusy || Boolean(currentThumbnailUrlError) || projectInvalid));
   const currentSection = adminSections.find((item) => item.key === section)!;
+  const socialChanges = content && JSON.stringify(socials) !== JSON.stringify(content.socials);
   const saveLabel = {
     projects: 'Save project',
     highlights: 'Save highlights',
@@ -667,6 +772,7 @@ export function AdminClient({
                 variant={section === key ? 'default' : 'ghost'}
                 aria-pressed={section === key}
                 onClick={() => {
+                  endSocialDrag();
                   setSection(key);
                   setMessage('');
                   setError('');
@@ -715,6 +821,7 @@ export function AdminClient({
               className={error ? 'studio-save-error' : ''}
             >
               {error ||
+                (section === 'socials' && socialChanges && 'Changes not saved') ||
                 message ||
                 (section === 'projects' &&
                   (thumbnailBusy
@@ -1031,7 +1138,7 @@ export function AdminClient({
               <div className="admin-form-grid">
                 <Field
                   label="Video URL"
-                  hint="YouTube, Vimeo, TikTok direct video or Instagram Reel/post."
+                  hint="YouTube, Vimeo, TikTok video, Instagram Reel/post, or a Threads or X post."
                 >
                   <Input
                     ref={videoUrlRef}
@@ -1146,7 +1253,7 @@ export function AdminClient({
               <details className="studio-project-detail">
                 <summary>
                   <span className="studio-thumbnail-summary">
-                    {project.thumbnailUrl && (
+                    {project.thumbnailUrl && !thumbnailLoadFailed && (
                       <span
                         className="studio-summary-cover"
                         aria-hidden
@@ -1160,7 +1267,7 @@ export function AdminClient({
                       <small>
                         {thumbnailBusy
                           ? 'Preparing…'
-                          : project.thumbnailUrl
+                          : project.thumbnailUrl && !thumbnailLoadFailed
                             ? hasCustomThumbnail
                               ? 'Image set'
                               : 'Provider image'
@@ -1174,25 +1281,21 @@ export function AdminClient({
                   <div className="admin-field admin-thumbnail-field">
                     <span>Thumbnail</span>
                     <div className="thumbnail-manager">
-                      <div
-                        className="thumbnail-preview"
-                        style={
-                          project.thumbnailUrl
-                            ? {
-                                backgroundImage: `url(${project.thumbnailUrl})`,
-                              }
-                            : undefined
-                        }
-                      >
-                        {!project.thumbnailUrl && thumbnailResolving && (
+                      <div className="thumbnail-preview">
+                        {project.thumbnailUrl && !thumbnailLoadFailed && !currentThumbnailUrlError ? (
+                          <Image
+                            unoptimized
+                            width={280}
+                            height={158}
+                            key={project.thumbnailUrl}
+                            src={project.thumbnailUrl}
+                            alt="Project thumbnail preview"
+                            onError={() => setFailedThumbnail(project.thumbnailUrl)}
+                          />
+                        ) : (
                           <span>
-                            <Loader2 className="spin" /> Finding original
-                            thumbnail…
-                          </span>
-                        )}
-                        {!project.thumbnailUrl && !thumbnailResolving && (
-                          <span>
-                            <ImageIcon /> No thumbnail selected
+                            {automaticThumbnailPending ? <Loader2 className="spin" /> : <ImageIcon />}
+                            {automaticThumbnailPending ? 'Finding original thumbnail…' : 'No thumbnail selected'}
                           </span>
                         )}
                       </div>
@@ -1222,21 +1325,50 @@ export function AdminClient({
                             ? 'Replace image'
                             : 'Upload image'}
                         </Button>
-                        {hasCustomThumbnail && (
+                        {canResolveCover && (hasCustomThumbnail || thumbnailLoadFailed ||
+                          currentLookup?.status === 'failed' || currentLookup?.status === 'removed' ||
+                          currentLookup?.status === 'unavailable') && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            disabled={thumbnailBusy}
+                            onClick={retryThumbnail}
+                          >
+                            {(hasCustomThumbnail && !thumbnailLoadFailed) || currentLookup?.status === 'removed'
+                              ? 'Use video cover'
+                              : 'Retry thumbnail'}
+                          </Button>
+                        )}
+                        {project.thumbnailUrl && (
                           <Button
                             type="button"
                             variant="ghost"
                             disabled={thumbnailUploading}
-                            onClick={() =>
-                              setProject({
-                                ...project,
-                                thumbnailUrl: automaticThumbnail,
-                              })
-                            }
+                            onClick={() => {
+                              setProject({ ...project, thumbnailUrl: '' });
+                              setResolvedThumbnail({ projectId: project.id, videoUrl: project.videoUrl, status: 'removed' });
+                              setReplaceThumbnail(false);
+                              setFailedThumbnail('');
+                            }}
                           >
                             <Trash2 /> Remove image
                           </Button>
                         )}
+                        <small><output>
+                          {thumbnailLoadFailed
+                            ? 'This image could not load. Replace it or save without an image.'
+                            : currentLookup?.status === 'failed'
+                              ? 'Could not reach the thumbnail provider. Retry or choose an image.'
+                              : currentLookup?.status === 'unavailable'
+                                ? 'No original cover available. You can upload an image or use an Image URL.'
+                                : currentLookup?.status === 'removed'
+                                  ? 'Cover removed. You can save without an image.'
+                                  : parsedVideo && !canResolveCover && !project.thumbnailUrl
+                                    ? `${platformName(parsedVideo.platform)} does not supply a cover here. Upload an image or use an Image URL.`
+                                    : project.videoUrl && !parsedVideo
+                                      ? 'Paste a supported video or post URL to look for its cover.'
+                                      : ''}
+                        </output></small>
                         <small>JPG, JPEG, PNG or WebP · maximum 10 MB.</small>
                       </div>
                     </div>
@@ -1245,12 +1377,11 @@ export function AdminClient({
                       <Input
                         value={project.thumbnailUrl}
                         aria-invalid={Boolean(currentThumbnailUrlError)}
-                        onChange={(event) =>
-                          setProject({
-                            ...project,
-                            thumbnailUrl: event.target.value,
-                          })
-                        }
+                        onChange={(event) => {
+                          setReplaceThumbnail(false);
+                          setFailedThumbnail('');
+                          setProject({ ...project, thumbnailUrl: event.target.value });
+                        }}
                         placeholder="https://…/cover.jpg"
                       />
                       <small>
@@ -1397,10 +1528,10 @@ export function AdminClient({
               <div>
                 <h2>Social links</h2>
                 <p>
-                  Only enabled links with a valid URL appear on your portfolio.
+                  Drag to reorder. Only enabled links with a valid URL appear on your portfolio.
                 </p>
               </div>
-              <Button size="sm" onClick={addSocial}>
+              <Button size="sm" disabled={saving} onClick={addSocial}>
                 <Plus /> New
               </Button>
             </div>
@@ -1411,14 +1542,64 @@ export function AdminClient({
                 </option>
               ))}
             </datalist>
-            <div className="social-settings-list">
+            <div className="social-settings-list" ref={socialListRef}>
               {socials.map((social, index) => (
-                <div className="social-setting" key={social.id}>
-                  <span className="social-setting-icon">
-                    <SocialGlyph platform={social.platform} />
-                  </span>
+                <div
+                  className="social-setting"
+                  key={social.id}
+                  data-social-id={social.id}
+                  data-dragging={socialDrop?.id === social.id || undefined}
+                  data-drop-edge={socialDrop?.target?.id === social.id ? socialDrop.target.edge : undefined}
+                >
+                  <div className="social-setting-marker">
+                    <button
+                      type="button"
+                      className="social-drag-handle"
+                      disabled={saving}
+                      aria-label={'Reorder ' + (social.label || 'social link')}
+                      title="Drag to reorder, or use the arrow keys"
+                      onPointerDown={(event) => {
+                        if (!event.isPrimary || event.button !== 0 || saving) return;
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        socialDragRef.current = {
+                          id: social.id,
+                          pointerId: event.pointerId,
+                          startY: event.clientY,
+                          x: event.clientX,
+                          y: event.clientY,
+                          frame: 0,
+                          target: null,
+                        };
+                      }}
+                      onPointerMove={(event) => {
+                        const drag = socialDragRef.current;
+                        if (!drag || event.pointerId !== drag.pointerId) return;
+                        drag.x = event.clientX;
+                        drag.y = event.clientY;
+                        if (!drag.frame && Math.abs(drag.y - drag.startY) >= 4) {
+                          setSocialDrop({ id: social.id, target: null });
+                          updateSocialDrag();
+                        }
+                      }}
+                      onPointerUp={(event) => endSocialDrag(event, true)}
+                      onPointerCancel={(event) => endSocialDrag(event)}
+                      onLostPointerCapture={(event) => endSocialDrag(event)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') endSocialDrag();
+                        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                        event.preventDefault();
+                        moveSocial(index, event.key === 'ArrowUp' ? -1 : 1);
+                      }}
+                    >
+                      <GripVertical aria-hidden="true" />
+                    </button>
+                    <span className="social-setting-icon">
+                      <SocialGlyph platform={social.platform} />
+                    </span>
+                  </div>
                   <Input
                     value={social.platform}
+                    disabled={saving}
                     list="social-platform-suggestions"
                     aria-label={`${social.label || 'New social'} platform`}
                     onChange={(e) =>
@@ -1430,6 +1611,7 @@ export function AdminClient({
                   />
                   <Input
                     value={social.label}
+                    disabled={saving}
                     aria-label={`${social.platform || 'New social'} label`}
                     onChange={(e) =>
                       updateSocial(social.id, { label: e.target.value })
@@ -1438,6 +1620,7 @@ export function AdminClient({
                   />
                   <Input
                     value={social.url}
+                    disabled={saving}
                     aria-label={`${social.platform || 'New social'} link`}
                     onChange={(e) =>
                       updateSocial(social.id, { url: e.target.value })
@@ -1449,7 +1632,7 @@ export function AdminClient({
                       size="icon-sm"
                       variant="ghost"
                       aria-label="Move up"
-                      disabled={index === 0}
+                      disabled={saving || index === 0}
                       onClick={() => moveSocial(index, -1)}
                     >
                       <ArrowUp />
@@ -1458,7 +1641,7 @@ export function AdminClient({
                       size="icon-sm"
                       variant="ghost"
                       aria-label="Move down"
-                      disabled={index === socials.length - 1}
+                      disabled={saving || index === socials.length - 1}
                       onClick={() => moveSocial(index, 1)}
                     >
                       <ArrowDown />
@@ -1466,6 +1649,7 @@ export function AdminClient({
                   </div>
                   <Switch
                     checked={social.enabled}
+                    disabled={saving}
                     onCheckedChange={(checked) =>
                       updateSocial(social.id, { enabled: checked })
                     }
@@ -1475,6 +1659,7 @@ export function AdminClient({
                     size="icon-sm"
                     variant="ghost"
                     aria-label={`Remove ${social.label || 'social link'}`}
+                    disabled={saving}
                     onClick={() => removeSocial(social.id)}
                   >
                     <Trash2 />
