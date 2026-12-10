@@ -560,6 +560,8 @@ export function PortfolioClient({
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = ui[language];
   const { settings, projects, socials } = initialContent;
+  const vietnamesePhone = settings.phone.replace(/[.\s()-]/g, '').match(/^(?:0|(?:\+|00)?84)(\d{9,10})$/);
+  const whatsappPhone = vietnamesePhone ? `+84${vietnamesePhone[1]}` : settings.phone;
 
   const filtered = useMemo(
     () =>
@@ -811,8 +813,8 @@ export function PortfolioClient({
           <ContactCard
             icon={<SiWhatsapp />}
             label="WHATSAPP"
-            value={settings.phone}
-            onCopy={() => void copyText(settings.phone)}
+            value={whatsappPhone}
+            onCopy={() => void copyText(whatsappPhone)}
             actionLabel={t.copyContact}
           />
           <ContactCard
@@ -852,7 +854,7 @@ export function PortfolioClient({
         key={language}
         language={language}
         email={settings.email}
-        phone={settings.phone}
+        phone={whatsappPhone}
       />
       {toastMessage && <output className="site-toast">✦ {toastMessage}</output>}
     </main>
