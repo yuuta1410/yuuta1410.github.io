@@ -18,6 +18,7 @@ export type SiteSettings = {
   email: string;
   discord: string;
   phone: string;
+  zaloPhone?: string;
 };
 
 export type Project = {

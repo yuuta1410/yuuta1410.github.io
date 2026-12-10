@@ -1510,8 +1510,20 @@ export function AdminClient({
                   }
                 />
               </Field>
-              <Field label="Contact phone — used by Zalo & WhatsApp">
+              {settings.zaloPhone !== undefined && (
+                <Field label="Zalo phone">
+                  <Input
+                    type="tel"
+                    value={settings.zaloPhone}
+                    onChange={(e) =>
+                      setSettings({ ...settings, zaloPhone: e.target.value })
+                    }
+                  />
+                </Field>
+              )}
+              <Field label={settings.zaloPhone === undefined ? 'Contact phone — used by Zalo & WhatsApp' : 'WhatsApp phone'}>
                 <Input
+                  type="tel"
                   value={settings.phone}
                   onChange={(e) =>
                     setSettings({ ...settings, phone: e.target.value })

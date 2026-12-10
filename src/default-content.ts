@@ -12,7 +12,8 @@ export const defaultContent: PortfolioContent = {
     bioVi: 'Tôi là Võ Gia Huy, nghệ danh Yuuta — Motion Designer tại Việt Nam. Tôi sáng tạo hệ thống motion giàu năng lượng, hình ảnh âm nhạc lấy cảm hứng từ anime và video quảng cáo bằng AI.',
     email: 'vogiahuy141003@gmail.com',
     discord: 'yuuta_1410',
-    phone: '0866406341',
+    phone: '+84866406341',
+    zaloPhone: '0866406341',
   },
   projects: [
     {

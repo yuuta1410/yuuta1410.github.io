@@ -80,7 +80,7 @@ const ui = {
     faq: [
       {
         q: 'How do I send a request?',
-        a: 'Send your brief, references, video length, deadline and expected budget by Email ({email}), Zalo or WhatsApp ({phone}).',
+        a: 'Send your brief, references, video length, deadline and expected budget by Email ({email}), Zalo ({zaloPhone}) or WhatsApp ({phone}).',
       },
       {
         q: 'What is the price?',
@@ -92,7 +92,7 @@ const ui = {
       },
       {
         q: 'I have another question.',
-        a: 'You can contact Yuuta directly by Email ({email}), Zalo or WhatsApp ({phone}).',
+        a: 'You can contact Yuuta directly by Email ({email}), Zalo ({zaloPhone}) or WhatsApp ({phone}).',
       },
     ],
   },
@@ -136,7 +136,7 @@ const ui = {
     faq: [
       {
         q: 'Tôi gửi yêu cầu bằng cách nào?',
-        a: 'Hãy gửi brief, video tham khảo, thời lượng, thời hạn và ngân sách dự kiến qua Email ({email}), Zalo hoặc WhatsApp ({phone}).',
+        a: 'Hãy gửi brief, video tham khảo, thời lượng, thời hạn và ngân sách dự kiến qua Email ({email}), Zalo ({zaloPhone}) hoặc WhatsApp ({phone}).',
       },
       {
         q: 'Giá bao nhiêu?',
@@ -148,7 +148,7 @@ const ui = {
       },
       {
         q: 'Tôi có một câu hỏi khác.',
-        a: 'Bạn có thể liên hệ trực tiếp với Yuuta qua Email ({email}), Zalo hoặc WhatsApp ({phone}).',
+        a: 'Bạn có thể liên hệ trực tiếp với Yuuta qua Email ({email}), Zalo ({zaloPhone}) hoặc WhatsApp ({phone}).',
       },
     ],
   },
@@ -448,10 +448,12 @@ function YuutaBot({
   language,
   email,
   phone,
+  zaloPhone,
 }: {
   language: Language;
   email: string;
   phone: string;
+  zaloPhone: string;
 }) {
   const t = ui[language];
   const [open, setOpen] = useState(false);
@@ -480,7 +482,7 @@ function YuutaBot({
 
   const faq = t.faq.map((item) => ({
     q: item.q,
-    a: item.a.replace('{email}', email).replace('{phone}', phone),
+    a: item.a.replace('{email}', email).replace('{zaloPhone}', zaloPhone).replace('{phone}', phone),
   }));
 
   return (
@@ -560,6 +562,7 @@ export function PortfolioClient({
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = ui[language];
   const { settings, projects, socials } = initialContent;
+  const zaloPhone = settings.zaloPhone ?? settings.phone;
 
   const filtered = useMemo(
     () =>
@@ -804,8 +807,8 @@ export function PortfolioClient({
           <ContactCard
             icon={<SiZalo />}
             label="ZALO"
-            value={settings.phone}
-            onCopy={() => void copyText(settings.phone)}
+            value={zaloPhone}
+            onCopy={() => void copyText(zaloPhone)}
             actionLabel={t.copyContact}
           />
           <ContactCard
@@ -853,6 +856,7 @@ export function PortfolioClient({
         language={language}
         email={settings.email}
         phone={settings.phone}
+        zaloPhone={zaloPhone}
       />
       {toastMessage && <output className="site-toast">✦ {toastMessage}</output>}
     </main>

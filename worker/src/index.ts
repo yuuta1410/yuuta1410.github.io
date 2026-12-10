@@ -129,6 +129,7 @@ function mapSettings(row: Row): SiteSettings {
     email: String(row.email),
     discord: String(row.discord),
     phone: String(row.phone),
+    zaloPhone: typeof row.zalo_phone === 'string' ? row.zalo_phone : String(row.phone),
   };
 }
 
@@ -205,6 +206,7 @@ function settingsFrom(value: unknown): SiteSettings {
     email: text(input.email, 200),
     discord: text(input.discord, 100),
     phone: text(input.phone, 40),
+    zaloPhone: typeof input.zaloPhone === 'string' ? text(input.zaloPhone, 40) : undefined,
   };
   if (!result.name || !result.stageName || !result.headlineEn || !result.headlineVi || !result.email)
     throw new Error('Please complete all required profile fields');
@@ -269,11 +271,11 @@ function socialsFrom(value: unknown): SocialLink[] {
 
 async function saveSettings(env: Env, settings: SiteSettings): Promise<void> {
   await env.DB.prepare(
-    'UPDATE site_settings SET name=?, stage_name=?, role_en=?, role_vi=?, headline_en=?, headline_vi=?, bio_en=?, bio_vi=?, email=?, discord=?, phone=?, updated_at=? WHERE id=1',
+    'UPDATE site_settings SET name=?, stage_name=?, role_en=?, role_vi=?, headline_en=?, headline_vi=?, bio_en=?, bio_vi=?, email=?, discord=?, phone=?, zalo_phone=COALESCE(?, zalo_phone), updated_at=? WHERE id=1',
   ).bind(
     settings.name, settings.stageName, settings.roleEn, settings.roleVi,
     settings.headlineEn, settings.headlineVi, settings.bioEn, settings.bioVi,
-    settings.email, settings.discord, settings.phone, new Date().toISOString(),
+    settings.email, settings.discord, settings.phone, settings.zaloPhone ?? null, new Date().toISOString(),
   ).run();
 }
 
